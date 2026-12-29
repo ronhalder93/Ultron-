@@ -34,18 +34,17 @@ class MainActivity : Activity() {
         fun getApps(): String {
             val result = JSONArray()
             val intent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
-            val flags = if (android.os.Build.VERSION.SDK_INT >= 33)
-                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
-            else @Suppress("DEPRECATION") PackageManager.MATCH_ALL
-            val entries = packageManager.queryIntentActivities(intent, flags)
-                .distinctBy { it.activityInfo.packageName }
-                .sortedBy { it.loadLabel(packageManager).toString().lowercase() }
-            for (entry in entries) {
+            val entries = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+            }
+            for (entry in entries.distinctBy { it.activityInfo.packageName }
+                .sortedBy { it.loadLabel(packageManager).toString().lowercase() }) {
                 val pkg = entry.activityInfo.packageName
                 if (pkg == packageName) continue
-                result.put(JSONObject()
-                    .put("name", entry.loadLabel(packageManager).toString())
-                    .put("package", pkg))
+                result.put(JSONObject().put("name", entry.loadLabel(packageManager).toString()).put("package", pkg))
             }
             return result.toString()
         }
@@ -63,9 +62,8 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Android")
     override fun onBackPressed() {
-        if (::web.isInitialized && web.canGoBack()) web.goBack() else {
-            web.evaluateJavascript("show('home')", null)
-        }
+        if (::web.isInitialized) web.evaluateJavascript("show('home')", null)
+        else super.onBackPressed()
     }
 
     override fun onDestroy() {
