@@ -10,6 +10,9 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
+import java.util.Locale
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -27,9 +30,21 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var popupDialog: AlertDialog? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingTtsText: String? = null
+    private var pendingTtsLanguage = "hi-IN"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        tts = TextToSpeech(this) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+            if (ttsReady) {
+                configureTtsVoice(pendingTtsLanguage)
+                pendingTtsText?.let { speakNow(it, pendingTtsLanguage) }
+                pendingTtsText = null
+            }
+        }
         web = WebView(this)
         configureWebView(web, true)
         web.addJavascriptInterface(AppBridge(), "AndroidBridge")
@@ -57,6 +72,25 @@ class MainActivity : Activity() {
         }
         view.webChromeClient = AppChromeClient()
         view.setBackgroundColor(android.graphics.Color.rgb(247, 249, 253))
+    }
+
+    private fun configureTtsVoice(languageTag: String) {
+        val locale = Locale.forLanguageTag(languageTag)
+        val engine = tts ?: return
+        val available = engine.voices.orEmpty().filter { it.locale.language == locale.language }
+        val preferred = available
+            .sortedWith(compareByDescending<Voice> { it.quality }.thenBy { it.isNetworkConnectionRequired })
+            .firstOrNull()
+        if (preferred != null) engine.voice = preferred else engine.language = locale
+        engine.setSpeechRate(0.96f)
+        engine.setPitch(1.0f)
+    }
+
+    private fun speakNow(text: String, languageTag: String) {
+        val clean = text.trim().take(8000)
+        if (clean.isEmpty()) return
+        configureTtsVoice(languageTag)
+        tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "friday-${System.currentTimeMillis()}")
     }
 
     private fun handleNavigation(uri: Uri): Boolean {
@@ -127,6 +161,22 @@ class MainActivity : Activity() {
     }
 
     inner class AppBridge {
+        @JavascriptInterface
+        fun speakText(text: String, languageTag: String) {
+            runOnUiThread {
+                val lang = if (languageTag == "bn-IN") "bn-IN" else if (languageTag == "en-IN") "en-IN" else "hi-IN"
+                if (!ttsReady) {
+                    pendingTtsText = text
+                    pendingTtsLanguage = lang
+                } else speakNow(text, lang)
+            }
+        }
+
+        @JavascriptInterface
+        fun stopSpeaking() {
+            runOnUiThread { tts?.stop() }
+        }
+
         @JavascriptInterface
         fun startVoiceRecognition() {
             runOnUiThread {
@@ -231,6 +281,9 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         fileChooserCallback?.onReceiveValue(null)
         if (::web.isInitialized) web.destroy()
+        tts?.stop()
+        tts?.shutdown()
+        tts = null
         super.onDestroy()
     }
 }
