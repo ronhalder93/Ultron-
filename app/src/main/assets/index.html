@@ -198,6 +198,7 @@ label.fl{display:block;font-size:11px;font-weight:700;color:var(--dim);text-tran
 .citem .acts button.pri{background:linear-gradient(110deg,#ff4da6,#9b5cff);color:white;border-color:transparent}
 .char-top{display:flex;gap:8px;align-items:center;margin:4px 0 12px}.char-top .inp{flex:1;background:var(--card)}
 .char-count{font-size:12px;color:var(--dim);white-space:nowrap}
+.ref-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#d8c9ff;font-size:38px;width:100%;height:100%;min-height:150px}.ref-empty small{font-size:11px;color:#ddd;letter-spacing:.3px}
 .refs{display:flex;gap:8px;flex-wrap:wrap}
 .refs .rf{width:76px;height:76px;border-radius:13px;overflow:hidden;border:1px solid var(--line);position:relative}
 .refs .rf img{width:100%;height:100%;object-fit:cover}
@@ -321,7 +322,7 @@ nav.off{display:none}
     <div class="ghead">Discover characters</div>
     <div class="char-top"><input class="inp" id="charSearch" placeholder="Search characters or country…"><span class="char-count" id="charCount">0 characters</span></div>
     <div class="cgrid" id="charGrid"></div>
-    <div class="row" style="margin-top:12px"><button class="btn pri" id="newChar" style="flex:1">＋ New character</button><button class="btn" id="seedGirls" style="flex:1">🌍 Add 12 countries</button></div><button class="btn full" id="newGroup" style="margin-top:8px">👭 Create group chat</button>
+    <div class="row" style="margin-top:12px"><button class="btn pri" id="newChar" style="flex:1">＋ New 19+ character</button></div><button class="btn full" id="newGroup" style="margin-top:8px">👭 Create group chat</button>
     <p class="note">Character banao, uski ref images daalo, uske roop me chat karo. Character chat me 📸 Pose se apni photo ke sath uski pose image bana sakte ho.</p>
   </section>
 
@@ -339,8 +340,8 @@ nav.off{display:none}
     <label class="fl">Character voice language</label>
     <select class="inp" id="cVoiceLang"><option value="auto">Auto (based on country)</option><option value="hi-IN">Hindi</option><option value="bn-IN">Bengali</option><option value="en-IN">English (India)</option><option value="ja-JP">Japanese</option><option value="ko-KR">Korean</option><option value="fr-FR">French</option><option value="pt-BR">Portuguese</option><option value="es-ES">Spanish</option><option value="ar-SA">Arabic</option><option value="it-IT">Italian</option><option value="tr-TR">Turkish</option></select>
     <label class="fl">Profile image</label>
-    <div class="row"><button class="btn pri" id="cFastAva" style="flex:1">⚡ Fast profile IMG</button><button class="btn" id="cAva" style="flex:1">Upload / ref IMG</button><button class="btn dan" id="cAvaClear">Clear</button></div>
-    <p class="note">Fast IMG Agnes se profile portrait banata hai. Upload / ref IMG tumhari supplied face reference set karta hai.</p>
+    <div class="row"><button class="btn pri" id="cAva" style="flex:1">＋ Upload portrait</button><button class="btn dan" id="cAvaClear">Clear</button></div>
+    <p class="note">Upload portrait, full-body aur extra identity reference photos neeche add karo. Koi image auto-generate nahi hogi.</p>
     <label class="fl">Reference images (max 4)</label>
     <div class="refs" id="cRefs"></div>
     <button class="btn full" id="cRefAdd" style="margin-top:8px">＋ Add reference image</button>
@@ -560,7 +561,7 @@ const DEFAULTS = {
   }],
   active:'agnes',
   mode:'chat',
-  unc:0, nude:0, blocked:[], editsOk:null,
+  unc:0, nude:0, voiceEnabled:true, blocked:[], editsOk:null,
   sel:{ chat:'agnes-3.0-flash', code:'agnes-3.0-flash', nsfw:'agnes-3.0-flash',
         image:'agnes-image-2.5-flash', nsfwImage:'agnes-image-2.5-flash',
         editImage:'agnes-image-2.5-flash', video:'agnes-video-2.5' },
@@ -608,6 +609,9 @@ function load(){
     o.blocked = Array.isArray(p.blocked) ? p.blocked : [];
     o.unc = p.unc ? 1 : 0;
     o.nude = p.nude ? 1 : 0;
+    o.voiceEnabled = p.voiceEnabled !== false;
+    const seededNames=['Anaya','Nusrat','Aiko','Yuna','Mia','Camille','Isabela','Amara','Aylin','Giulia','Chloe','Valentina'];
+    o.chars = o.chars.filter(c => !seededNames.includes(c.name));
     return o;
   }catch(e){ return structuredClone(DEFAULTS); }
 }
@@ -982,11 +986,12 @@ function captureMemory(chat, text){
 const COUNTRY_VOICE={'India':'hi-IN','Bangladesh':'bn-IN','Japan':'ja-JP','South Korea':'ko-KR','United States':'en-US','France':'fr-FR','Brazil':'pt-BR','Nigeria':'en-US','Turkey':'tr-TR','Italy':'it-IT','Australia':'en-AU','Mexico':'es-ES'};
 function characterVoice(c){ return c?.voiceLang && c.voiceLang!=='auto' ? c.voiceLang : COUNTRY_VOICE[c?.country] || S.ui.voiceLang || 'hi-IN'; }
 function speakQueued(text, lang){
-  if(!text) return;
+  if(!text || S.voiceEnabled===false) return;
   if(window.AndroidBridge?.speakTextQueued){ AndroidBridge.speakTextQueued(text,lang); return; }
   if(window.speechSynthesis){ const u=new SpeechSynthesisUtterance(text); u.lang=lang; speechSynthesis.speak(u); }
 }
 function speakReply(chat, content, forceGroup=false){
+  if(S.voiceEnabled===false) return;
   const group=(chat?.groupIds||[]).map(id=>S.chars.find(c=>c.id===id)).filter(Boolean);
   if(group.length && (forceGroup || content.split('\n').some(x=>/^.{1,32}:\s*.+/.test(x)))){
     if(window.AndroidBridge?.stopSpeaking) AndroidBridge.stopSpeaking();
@@ -1471,19 +1476,16 @@ function drawChars(){
   if(!list.length){g.innerHTML='<div class="note" style="grid-column:1/-1">No matching characters.</div>';return;}
   list.forEach(c=>{
     const d=document.createElement('div');d.className='citem';
-    const img=c.avatar||characterPortrait(c.country);
-    d.innerHTML='<div class="ph2"><img loading="lazy" src="'+esc(img)+'" alt="'+esc(c.name)+'"></div>'
+    const img=c.avatar||'';
+    d.innerHTML='<div class="ph2">'+(img?'<img loading="lazy" src="'+esc(img)+'" alt="'+esc(c.name)+'">':'<div class="ref-empty">＋<small>Add character photo</small></div>')+'</div>'
       +'<div class="inf"><b>'+esc(c.name)+'</b><small>'+esc([c.country,c.tag].filter(Boolean).join(' · '))+'</small></div>'
-      +'<div class="acts"><button class="pri" data-act="chat">Chat</button><button data-act="fast">⚡ IMG</button><button data-act="edit">Edit</button></div>';
-    d.querySelector('img').onerror=function(){this.style.display='none';this.parentElement.textContent='🎭';};
-    d.querySelector('[data-act="fast"]').onclick=()=>{openChar(c.id);setTimeout(()=>$('#cFastAva').click(),80);};
+      +'<div class="acts"><button class="pri" data-act="chat">Chat</button><button data-act="edit">Edit / refs</button></div>';
+    const photo=d.querySelector('img');if(photo)photo.onerror=function(){this.style.display='none';this.parentElement.innerHTML='<div class="ref-empty">＋<small>Add character photo</small></div>';};
     d.querySelector('[data-act="chat"]').onclick=()=>startChar(c);
     d.querySelector('[data-act="edit"]').onclick=()=>openChar(c.id);
     g.appendChild(d);
   });
 }
-const COUNTRY_PORTRAITS={'India':'https://randomuser.me/api/portraits/women/44.jpg','Bangladesh':'https://randomuser.me/api/portraits/women/68.jpg','Japan':'https://randomuser.me/api/portraits/women/24.jpg','South Korea':'https://randomuser.me/api/portraits/women/32.jpg','United States':'https://randomuser.me/api/portraits/women/47.jpg','France':'https://randomuser.me/api/portraits/women/52.jpg','Brazil':'https://randomuser.me/api/portraits/women/61.jpg','Nigeria':'https://randomuser.me/api/portraits/women/75.jpg','Turkey':'https://randomuser.me/api/portraits/women/79.jpg','Italy':'https://randomuser.me/api/portraits/women/83.jpg','Australia':'https://randomuser.me/api/portraits/women/90.jpg','Mexico':'https://randomuser.me/api/portraits/women/95.jpg'};
-function characterPortrait(country){return COUNTRY_PORTRAITS[country]||'https://randomuser.me/api/portraits/women/12.jpg';}
 function startChar(c){
   let chat=S.chats.find(x=>(x.chatType||'character')==='character' && x.charId===c.id);
   if(!chat){ chat={id:uid(),title:c.name,mode:'nsfw',chatType:'character',charId:c.id,messages:[]}; S.chats.unshift(chat); if(c.greet) chat.messages.push({role:'assistant',content:c.greet,ts:Date.now()}); }
@@ -1505,6 +1507,7 @@ $('#groupCancel').onclick=()=>$('#groupPicker').classList.remove('on');
 $('#groupStart').onclick=()=>{
   const ids=$('#groupOptions input:checked').map(x=>x.value);
   if(ids.length<2||ids.length>4) return toast('2 se 4 characters select karo');
+  if(new Set(ids).size!==ids.length) return toast('Duplicate character selection');
   const names=ids.map(id=>S.chars.find(c=>c.id===id)?.name).filter(Boolean);
   const chat={id:uid(),title:names.join(' + '),mode:'nsfw',chatType:'group',groupIds:ids,messages:[]};
   S.chats.unshift(chat); S.chatId=chat.id; S.mode='nsfw'; save();
@@ -1534,7 +1537,7 @@ function drawCharRefs(){
   }
 }
 $('#newChar').onclick = () => {
-  const c = { id:uid(), name:'New character', country:'', tag:'', look:'', persona:'', greet:'', avatar:'', refs:[] };
+  const c = { id:uid(), name:'New character', country:'India', tag:'19+ · fictional adult · confident', look:'Adult 19-year-old fictional woman, modern Indian style, long dark hair, expressive eyes, fashionable everyday outfits. Upload portrait and full-body reference photos to define her appearance.', persona:'Confident, playful, witty and warm. Speaks natural Roman Hinglish. Fictional adult character aged 19.', greet:'Hey! 😊 Kya haal hai?', avatar:'', refs:[], voiceLang:'hi-IN' };
   S.chars.unshift(c); save(); openChar(c.id);
 };
 const COUNTRY_GIRLS=[
@@ -1644,6 +1647,7 @@ function topBar(){
   const MIC = '<svg viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg>';
   const DIAMOND = '<svg viewBox="0 0 24 24"><path d="M12 2l3 5h-6zM4 8h16l-8 13z"/></svg>';
   const uncBtn = () => { const b = mk('rnd unc', FLAME, () => setUnc(!S.unc)); b.classList.toggle('on', !!S.unc); return b; };
+  const voiceBtn = () => { const b=mk('rnd voice', MIC, () => { S.voiceEnabled=S.voiceEnabled===false; if(!S.voiceEnabled){if(window.AndroidBridge?.stopSpeaking)AndroidBridge.stopSpeaking();if(window.speechSynthesis)speechSynthesis.cancel();} save(); topBar(); toast(S.voiceEnabled?'🔊 Voice ON':'🔇 Voice OFF'); }); b.classList.toggle('on',S.voiceEnabled!==false); b.title=S.voiceEnabled===false?'Voice OFF':'Voice ON'; return b; };
 
   if(screen === 'home'){
     t.appendChild(mk('rnd', MENU, openDrawer));
@@ -1651,6 +1655,7 @@ function topBar(){
     const up = document.createElement('button'); up.className = 'up'; up.innerHTML = DIAMOND + 'Upgrade';
     up.onclick = () => go('prov'); mid.appendChild(up); t.appendChild(mid);
     t.appendChild(uncBtn());
+    t.appendChild(voiceBtn());
     t.appendChild(mk('rnd', MIC, () => startMic()));
   } else if(screen === 'chat'){
     t.appendChild(mk('rnd', BACK, () => go('home')));
