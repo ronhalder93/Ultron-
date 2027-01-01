@@ -178,14 +178,14 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun startVoiceRecognition() {
+        fun startVoiceRecognition(languageTag: String) {
             runOnUiThread {
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(
                         RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                         RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                     )
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (languageTag == "bn-IN") "bn-IN" else if (languageTag == "en-IN") "en-IN" else "hi-IN")
                     .putExtra(RecognizerIntent.EXTRA_PROMPT, "Agnes ke liye boliye")
                 try {
                     startActivityForResult(intent, SPEECH_REQUEST)
