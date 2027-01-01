@@ -931,19 +931,39 @@ function history(chat, mode){
   if(ch) out.push({ role:'system', content:`[Stay ${ch.name}. First person. In character. Never break.]` });
   return out;
 }
+function modelCandidates(key){
+  const available = prov().models[key] || [];
+  return [...new Set([S.sel[key], ...available].filter(Boolean))];
+}
 async function streamChat(msgs, mode, onDelta){
   const p = prov();
-  ctrl = new AbortController();
   const key = (mode === 'nsfw' || S.unc) ? ((p.models.nsfw||[]).length ? 'nsfw' : 'chat') : (mode === 'code' ? 'code' : 'chat');
-  const res = await fetch(U(p,'/chat/completions'), {
-    method:'POST', headers:H(p), signal:ctrl.signal,
-    body: JSON.stringify({
-      model: modelFor(key), messages: msgs, stream:true,
-      temperature: mode === 'code' ? 0.2 : (mode === 'nsfw' || S.unc) ? 0.95 : Number(S.gen.temp),
-      max_tokens: mode === 'code' ? Number(S.gen.codeMax) : Number(S.gen.max)
-    })
-  });
-  if(!res.ok) throw new Error('HTTP '+res.status+' — '+(await res.text()).slice(0,300));
+  const candidates = modelCandidates(key);
+  let res, selected;
+  for(let i = 0; i < candidates.length; i++){
+    selected = candidates[i];
+    ctrl = new AbortController();
+    res = await fetch(U(p,'/chat/completions'), {
+      method:'POST', headers:H(p), signal:ctrl.signal,
+      body: JSON.stringify({
+        model: selected, messages: msgs, stream:true,
+        temperature: mode === 'code' ? 0.2 : (mode === 'nsfw' || S.unc) ? 0.95 : Number(S.gen.temp),
+        max_tokens: mode === 'code' ? Number(S.gen.codeMax) : Number(S.gen.max)
+      })
+    });
+    if(res.ok) break;
+    const details = (await res.text()).slice(0,300);
+    if(res.status < 500 || i === candidates.length - 1){
+      throw new Error('HTTP '+res.status+' — '+details);
+    }
+    toast(selected+' unavailable; trying '+candidates[i+1]);
+  }
+  if(!res?.ok) throw new Error('Chat model unavailable');
+  if(S.sel[key] !== selected){
+    S.sel[key] = selected;
+    save();
+    toast('Switched to '+selected);
+  }
   const rd = res.body.getReader(), dec = new TextDecoder();
   let buf = '', fin = null;
   while(true){
@@ -967,23 +987,36 @@ async function streamChat(msgs, mode, onDelta){
 /* ============ vision description of refs ============ */
 async function describeRef(dataUrl){
   const p = prov();
-  const res = await fetch(U(p,'/chat/completions'), {
-    method:'POST', headers:H(p),
-    body: JSON.stringify({
-      model: modelFor('chat'),
-      messages: [
-        { role:'system', content:'You describe people for image-generation prompts. Be concrete and visual. No names.' },
-        { role:'user', content: [
-          { type:'text', text:'Describe this person precisely for an image prompt: face shape, skin tone, hair colour and style, eye shape and colour, body build, current clothing. Two sentences, comma separated.' },
-          { type:'image_url', image_url:{ url:dataUrl } }
-        ]}
-      ],
-      max_tokens: 220, temperature: 0.25
-    })
-  });
-  if(!res.ok) throw new Error('vision '+res.status);
-  const j = await res.json();
-  return (j.choices?.[0]?.message?.content || '').trim();
+  const candidates = modelCandidates('chat');
+  let lastError;
+  for(let i = 0; i < candidates.length; i++){
+    const model = candidates[i];
+    const res = await fetch(U(p,'/chat/completions'), {
+      method:'POST', headers:H(p),
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role:'system', content:'You describe people for image-generation prompts. Be concrete and visual. No names.' },
+          { role:'user', content: [
+            { type:'text', text:'Describe this person precisely for an image prompt: face shape, skin tone, hair colour and style, eye shape and colour, body build, current clothing. Two sentences, comma separated.' },
+            { type:'image_url', image_url:{ url:dataUrl } }
+          ]}
+        ],
+        max_tokens: 220, temperature: 0.25
+      })
+    });
+    if(res.ok){
+      const j = await res.json();
+      const description = (j.choices?.[0]?.message?.content || '').trim();
+      if(!description) throw new Error('vision returned no description');
+      if(S.sel.chat !== model){ S.sel.chat = model; save(); }
+      return description;
+    }
+    lastError = new Error('vision '+res.status+' — '+(await res.text()).slice(0,180));
+    if(res.status < 500 || i === candidates.length - 1) throw lastError;
+    toast(model+' unavailable; trying '+candidates[i+1]+' for character photo');
+  }
+  throw lastError || new Error('No chat model configured for reading character photos');
 }
 
 /* ============ image gen ============ */

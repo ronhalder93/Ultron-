@@ -113,3 +113,80 @@ test("failed reference requests never fall back to an unreferenced random image"
     ["image", "image[]", "reference_images", "ref_images", "image_urls"].includes(key),
   ));
 });
+
+test("chat retries the next configured model after a server error", async () => {
+  const state = {
+    sel: { chat: "agnes-2.5-flash" },
+    unc: 0,
+    gen: { temp: 0.7, max: 2048, codeMax: 4096 },
+  };
+  const models = [];
+  const toasts = [];
+  const context = {
+    S: state,
+    AbortController,
+    TextDecoder,
+    prov: () => ({ apiKey: "test-key", models: { chat: ["agnes-2.5-flash", "agnes-2.0-flash"] } }),
+    U: () => "https://api.example/chat/completions",
+    H: () => ({ Authorization: "Bearer test-key" }),
+    save: () => {},
+    toast: (message) => toasts.push(message),
+    fetch: async (_url, options) => {
+      models.push(JSON.parse(options.body).model);
+      if (models.length === 1) {
+        return { ok: false, status: 500, text: async () => "temporarily unavailable" };
+      }
+      return { ok: true, body: { getReader: () => ({ read: async () => ({ done: true }) }) } };
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    `${sourceBetween("function modelCandidates(", "/* ============ image gen ============")}\n` +
+      "this.run = streamChat;",
+    context,
+  );
+
+  await context.run([], "chat", () => {});
+
+  assert.deepEqual(models, ["agnes-2.5-flash", "agnes-2.0-flash"]);
+  assert.equal(state.sel.chat, "agnes-2.0-flash");
+  assert.ok(toasts.some((message) => message.includes("trying agnes-2.0-flash")));
+});
+
+test("character-photo vision retries the next configured chat model", async () => {
+  const state = { sel: { chat: "agnes-2.5-flash" } };
+  const models = [];
+  const context = {
+    S: state,
+    prov: () => ({
+      apiKey: "test-key",
+      models: { chat: ["agnes-2.5-flash", "agnes-2.0-flash"] },
+    }),
+    U: () => "https://api.example/chat/completions",
+    H: () => ({ Authorization: "Bearer test-key" }),
+    save: () => {},
+    toast: () => {},
+    fetch: async (_url, options) => {
+      models.push(JSON.parse(options.body).model);
+      if (models.length === 1) {
+        return { ok: false, status: 500, text: async () => "temporarily unavailable" };
+      }
+      return {
+        ok: true,
+        json: async () => ({ choices: [{ message: { content: "same hair and face" } }] }),
+      };
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    `${sourceBetween("function modelCandidates(", "/* ============ image gen ============")}\n` +
+      "this.run = describeRef;",
+    context,
+  );
+
+  const result = await context.run("data:image/jpeg;base64,AA==");
+
+  assert.equal(result, "same hair and face");
+  assert.deepEqual(models, ["agnes-2.5-flash", "agnes-2.0-flash"]);
+  assert.equal(state.sel.chat, "agnes-2.0-flash");
+});
