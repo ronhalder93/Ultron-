@@ -280,7 +280,9 @@ nav.off{display:none}
 .toast{position:fixed;left:50%;bottom:110px;transform:translate(-50%,14px);background:#0f1622;color:#fff;
   padding:10px 16px;border-radius:14px;font-size:13px;opacity:0;transition:.2s;z-index:60;pointer-events:none;
   max-width:88vw;text-align:center;box-shadow:0 12px 40px rgba(0,0,0,.4)}
-.toast.on{opacity:1;transform:translate(-50%,0)}
+ .toast.on{opacity:1;transform:translate(-50%,0)}
+#groupPicker{position:fixed;inset:0;z-index:55;background:rgba(8,12,22,.72);display:none;align-items:center;justify-content:center;padding:20px}
+#groupPicker.on{display:flex}.group-card{width:100%;max-width:420px;max-height:85vh;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:18px;box-shadow:0 20px 60px #0005}.group-card h3{margin:0 0 8px}.group-options{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0}.group-opt{display:flex;align-items:center;gap:8px;padding:9px;border:1px solid var(--line);border-radius:12px;font-size:13px}
 </style>
 </head>
 <body>
@@ -520,6 +522,7 @@ nav.off{display:none}
   </div>
 </aside>
 
+<div id="groupPicker"><div class="group-card"><h3>👭 New group chat</h3><p class="note">2–4 characters select karo. Is group ki history alag save hogi.</p><div class="group-options" id="groupOptions"></div><div class="row"><button class="btn" id="groupCancel" style="flex:1">Cancel</button><button class="btn pri" id="groupStart" style="flex:1">Start group</button></div></div></div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -1432,17 +1435,26 @@ function startChar(c){
   S.chatId=chat.id; S.mode='nsfw'; save(); drawDrawer(); go('chat'); drawChat();
 }
 function createGroupChat(){
-  const available=S.chars.slice(0,12);
-  if(available.length<2) return toast('Group ke liye pehle kam se kam 2 characters add karo');
-  const choices=available.map((c,i)=>`${i+1}. ${c.name} — ${c.country||c.tag||''}`).join('\\n');
-  const answer=window.prompt('Group mein kaun si girls? Numbers comma se likho (2-4 characters).\\n\\n'+choices,'1,2,3');
-  if(answer===null) return;
-  const ids=[...new Set(answer.split(',').map(x=>available[Number(x.trim())-1]?.id).filter(Boolean))].slice(0,4);
-  if(ids.length<2) return toast('2 se 4 characters select karo');
+  if(S.chars.length<2) return toast('Group ke liye pehle kam se kam 2 characters add karo');
+  const box=$('#groupOptions'); box.innerHTML='';
+  S.chars.forEach(c=>{
+    const label=document.createElement('label'); label.className='group-opt';
+    const check=document.createElement('input'); check.type='checkbox'; check.value=c.id;
+    label.appendChild(check);
+    const name=document.createElement('span'); name.textContent=c.name+(c.country?' · '+c.country:'');
+    label.appendChild(name); box.appendChild(label);
+  });
+  $('#groupPicker').classList.add('on');
+}
+$('#groupCancel').onclick=()=>$('#groupPicker').classList.remove('on');
+$('#groupStart').onclick=()=>{
+  const ids=$('#groupOptions input:checked').map(x=>x.value);
+  if(ids.length<2||ids.length>4) return toast('2 se 4 characters select karo');
   const names=ids.map(id=>S.chars.find(c=>c.id===id)?.name).filter(Boolean);
   const chat={id:uid(),title:names.join(' + '),mode:'nsfw',chatType:'group',groupIds:ids,messages:[]};
-  S.chats.unshift(chat); S.chatId=chat.id; S.mode='nsfw'; save(); drawDrawer(); go('chat'); drawChat();
-}
+  S.chats.unshift(chat); S.chatId=chat.id; S.mode='nsfw'; save();
+  $('#groupPicker').classList.remove('on'); drawDrawer(); go('chat'); drawChat();
+};
 function openChar(id){
   editingChar = id || null;
   const c = id ? S.chars.find(x => x.id === id) : null;
@@ -1499,7 +1511,7 @@ $('#cAvaClear').onclick = () => { const c = editingChar ? S.chars.find(x => x.id
 $('#cFastAva').onclick = async () => {
   const c=editingChar?S.chars.find(x=>x.id===editingChar):null; if(!c) return;
   if(!prov()?.apiKey) return toast('Settings mein Agnes API key add karo');
-  const refs=(c.refs||[]).slice(0,3);
+  const refs=(c.refs?.length?c.refs:(c.avatar?[c.avatar]:[])).slice(0,3);
   const prompt=`Fast profile portrait of ${c.name}, an adult woman aged 21 or older, ${c.country||c.tag||'international'} background, ${c.look||c.persona||'distinctive natural appearance'}, friendly confident expression, shoulders-up centered avatar composition, softly blurred clean background, photorealistic, natural skin texture, no text, square profile photo. Preserve face identity from supplied reference image(s) if any.`;
   const b=$('#cFastAva'); b.disabled=true; b.textContent='Generating…';
   try{c.avatar=await genImage(prompt,{refs,size:'1024x1024'});save();drawCharRefs();drawChars();toast('Profile image ready');}
