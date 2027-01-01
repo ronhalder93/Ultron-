@@ -179,6 +179,21 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun speakTextQueued(text: String, languageTag: String) {
+            runOnUiThread {
+                val lang = languageTag.takeIf { it.matches(Regex("[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*")) } ?: "hi-IN"
+                if (!ttsReady) {
+                    pendingTtsText = text
+                    pendingTtsLanguage = lang
+                } else {
+                    configureTtsVoice(lang)
+                    val clean = text.trim().take(4000)
+                    if (clean.isNotEmpty()) tts?.speak(clean, TextToSpeech.QUEUE_ADD, null, "friday-queue-${System.currentTimeMillis()}")
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun stopSpeaking() {
             runOnUiThread { tts?.stop() }
         }
