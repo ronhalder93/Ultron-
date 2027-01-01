@@ -1505,7 +1505,7 @@ function createGroupChat(){
 }
 $('#groupCancel').onclick=()=>$('#groupPicker').classList.remove('on');
 $('#groupStart').onclick=()=>{
-  const ids=$('#groupOptions input:checked').map(x=>x.value);
+  const ids=Array.from($('#groupOptions').querySelectorAll('input[type="checkbox"]:checked')).map(x=>x.value);
   if(ids.length<2||ids.length>4) return toast('2 se 4 characters select karo');
   if(new Set(ids).size!==ids.length) return toast('Duplicate character selection');
   const names=ids.map(id=>S.chars.find(c=>c.id===id)?.name).filter(Boolean);
@@ -1563,7 +1563,7 @@ function ensureCountryGirls(){
   });
   save();return {added,updated};
 }
-$('#seedGirls').onclick=()=>{const r=ensureCountryGirls();drawChars();toast(r.added?r.added+' characters added with portraits':r.updated?'Character portraits refreshed':'12 country characters ready');};
+if($('#seedGirls')) $('#seedGirls').remove();
 $('#charSearch').oninput=drawChars;
 $('#newGroup').onclick=createGroupChat;
 $('#cSave').onclick = () => {
@@ -1676,6 +1676,7 @@ function topBar(){
     const h = document.createElement('div'); h.className = 'title'; h.textContent = TITLES[screen];
     mid.appendChild(h); t.appendChild(mid);
     t.appendChild(uncBtn());
+    t.appendChild(voiceBtn());
     t.appendChild(mk('rnd', GEAR, () => go('settings')));
   } else {
     t.appendChild(mk('rnd', BACK, () => go(screen === 'settings' ? 'more' : 'settings')));
@@ -1683,6 +1684,7 @@ function topBar(){
     const h = document.createElement('div'); h.className = 'title'; h.textContent = TITLES[screen] || '';
     mid.appendChild(h); t.appendChild(mid);
     t.appendChild(uncBtn());
+    t.appendChild(voiceBtn());
     t.appendChild(mk('rnd', '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>', () => go('about')));
   }
 }
@@ -1897,7 +1899,6 @@ const SUGS = [
 ];
 function boot(){
   applyUI();
-  ensureCountryGirls();
   $('#greet').textContent = 'Happy ' + DAYS[new Date().getDay()];
   const s = SUGS[Math.floor(Math.random()*SUGS.length)];
   $('#sugEm').textContent = s[0]; $('#sugT').textContent = s[1]; $('#sugS').textContent = s[2];
