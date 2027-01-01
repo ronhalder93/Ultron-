@@ -130,6 +130,47 @@ test("reference rejection never retries without the reference images", async () 
   assert.deepEqual(requests[0].extra_body.image, ["data:image/jpeg;base64,AA=="]);
 });
 
+test("image mode reaches the Agnes generator with the configured size", async () => {
+  let imageCall;
+  const state = {
+    gen: { size: "1024x1024" },
+    nude: 0,
+    chats: [],
+    chars: [],
+  };
+  const chat = { id: "chat-1", messages: [] };
+  const context = {
+    S: state,
+    charOf: () => null,
+    isNude: () => false,
+    buildImgPrompt: (prompt) => prompt,
+    genImage: async (prompt, options) => {
+      imageCall = { prompt, options };
+      return "https://api.example/generated.png";
+    },
+    drawChat: () => {},
+    setStatus: () => {},
+    save: () => {},
+    drawGrid: () => {},
+    quickCaption: async () => "",
+    setSend: () => {},
+    toast: () => {},
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    `${sourceBetween("function imgSize(", "async function readImgJson")}\n` +
+      `${sourceBetween("async function mediaRun(", "function regen(")}\nthis.run = mediaRun;`,
+    context,
+  );
+
+  await context.run(chat, "Selfie do", "image");
+
+  assert.equal(imageCall.prompt, "Selfie do");
+  assert.equal(imageCall.options.size, "1024x1024");
+  assert.equal(chat.messages[0].kind, "image");
+  assert.equal(chat.messages[0].media, "https://api.example/generated.png");
+});
+
 test("chat sends the verified Agnes 3.0 model and stops on quota errors", async () => {
   const requestedModels = [];
   const context = {
