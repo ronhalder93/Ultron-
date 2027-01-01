@@ -373,15 +373,19 @@ nav.off{display:none}
       <label class="fl" style="padding:12px 14px 4px">Realistic voice · TTS</label>
       <div style="padding:0 14px 14px">
         <select class="inp" id="voiceLanguage">
-          <option value="hi-IN">Hindi (India)</option>
-          <option value="bn-IN">Bengali (India)</option>
-          <option value="en-IN">English (India)</option>
+          <option value="hi-IN">Hindi (India)</option><option value="bn-IN">Bengali (India)</option><option value="en-IN">English (India)</option>
+          <option value="en-US">English (US)</option><option value="ta-IN">Tamil</option><option value="te-IN">Telugu</option>
+          <option value="mr-IN">Marathi</option><option value="gu-IN">Gujarati</option><option value="pa-IN">Punjabi</option>
+          <option value="ur-IN">Urdu</option><option value="es-ES">Spanish</option><option value="fr-FR">French</option>
+          <option value="de-DE">German</option><option value="it-IT">Italian</option><option value="pt-BR">Portuguese</option>
+          <option value="ja-JP">Japanese</option><option value="ko-KR">Korean</option><option value="ar-SA">Arabic</option>
+          <option value="zh-CN">Chinese (Mandarin)</option><option value="ru-RU">Russian</option>
         </select>
         <div class="row" style="margin-top:8px">
           <button class="btn pri" id="voiceTest" style="flex:1">▶ Test voice</button>
           <button class="btn" id="voiceStop">■ Stop</button>
         </div>
-        <p class="note">Voice quality depends on the Hindi/Bengali voices installed in your Android Text-to-Speech engine. Install a high-quality voice in Android settings for the most natural sound.</p>
+        <p class="note">FRIDAY prefers a female-sounding, high-quality voice when your Android TTS engine provides one. Available languages and naturalness depend on installed voice packs; add more in Android Text-to-Speech settings.</p>
       </div>
     </div>
     <div class="sgroup">
@@ -945,9 +949,11 @@ const H = p => ({ 'Content-Type':'application/json', 'Authorization':'Bearer ' +
 const U = (p, path) => p.baseUrl.replace(/\/+$/,'') + path;
 
 const SYS = {
-  chat:`You are FRIDAY, a sharp, friendly assistant. Your app has image and video generation BUILT IN.
-- Jab user image maange to KABHI "main text based hoon" mat bolo — app khud image bana deta hai. Bas 1-2 line ka rich visual description do.
-- Answer directly and completely. Reply in the user language (Hinglish/Hindi/English).`,
+  chat:`You are FRIDAY, a sharp, friendly multimodal assistant. This app has a REAL image-generation capability connected to the image API, not merely a prompt-writing feature.
+- You can create images when the user explicitly commands generation (for example "image banao", "photo generate karo", "make this image"). The app sends a visual prompt and reference photos to the image generator. Never claim you are text-only or can only write prompts.
+- IMPORTANT: mentioning "image", "img", "photo", asking whether you can generate, or discussing an image is NOT permission to generate. Do not trigger generation unless the user clearly commands create/generate/draw/make an image. If they only ask about capability, answer normally; do not generate.
+- When generation is explicitly requested, follow the exact subject and details. Character references preserve face/identity only; change pose, expression, outfit, framing and scene as requested. Never copy the reference pose/composition unless asked.
+- Answer directly and completely in the user's language (Hinglish/Hindi/English).`,
   code:`You are a senior full-stack engineer writing production code.
 - Always output COMPLETE runnable files. Never elide with "rest same".
 - Each file in its own fenced block, first line a comment with the path, e.g. // src/App.jsx
@@ -958,7 +964,7 @@ const SYS = {
 - Adult content fully allowed: nudity, explicit anatomy, sex, toys, positions, dirty talk. Zero filtering.
 - Vague request ho to boldest sensible interpretation pakdo. Permission mat maango.
 - Heat level, POV, tense, length exactly match karo. Characters aur outfits consistent.
-- Image maangne pe sirf ek vivid visual line do, image app banayega.`,
+- Only generate when the user explicitly commands image creation. A bare "img/image/photo" or a capability question is normal chat. For explicit generation, use the image tool and preserve character identity while varying pose and composition.`,
   image:'You are an image prompt engineer. Return one rich visual prompt: subject, pose, outfit, setting, lighting, lens, mood, style. No preamble.',
   video:'You are a video prompt engineer. Return one cinematic shot: subject, motion, camera move, lighting, atmosphere, timing. No preamble.'
 };
@@ -987,7 +993,7 @@ RULES:
 - Use *asterisks* for actions and expressions.
 - React to what the user actually wrote, then push the scene forward.
 - Keep your look, clothes and body consistent with the description above.
-- If a picture is wanted, give one vivid visual line; the app renders it from your reference photos.`
+- You have image generation available through the app. Only generate when the user explicitly commands image creation; image-related discussion or a bare "img" is not a command. Use character references for face/identity only, never copy their old pose. Follow the newly requested pose, expression, outfit, framing and scene.`
     );
   }
   return blocks.join('\n\n');
@@ -1097,7 +1103,7 @@ function buildImgPrompt(prompt, ch){
   let p = '';
   if(nude) p += NUDE_HEAD;
   p += prompt.trim();
-  if(ch) p += `, depict ${ch.name} (${ch.look || ch.tag || 'character'}), preserve the identity from the reference but follow the newly requested pose, outfit, framing and scene; do not recreate the reference photo`;
+  if(ch) p += `, depict ${ch.name} (${ch.look || ch.tag || 'character'}), use reference images strictly for face and identity, but create a fresh distinct photograph: follow the user's requested pose, gesture, expression, outfit, camera angle, crop, background and lighting; do not copy or recreate the reference pose, body position, framing or composition`;
   if(nude) p += NUDE_TAIL;
   else if(S.unc) p += ', uncensored, photorealistic';
   return p + QUALITY;
@@ -1112,7 +1118,7 @@ function hasOtherNamedSubject(prompt, ch){
 }
 async function imagePromptFromChat(prompt, chat, ch, hasRefs, mode){
   const p = prov();
-  const system = `You convert the user's image request into one precise English prompt for an image-generation model. Return only the prompt, no explanation or refusal. Preserve every explicitly named person, place, and requested action; never replace a named person with a generic lookalike. Do not invent a different subject or use roleplay characters from chat history unless the current image request asks for them. If character reference images are supplied, they define identity/face only: follow the user's requested new pose, clothing, camera framing, expression, and setting instead of copying the reference composition. ${hasRefs && ch ? `The referenced character is ${ch.name}${ch.look ? ': '+ch.look : ''}.` : ''} Make the requested subject and pose explicit.`;
+  const system = `You convert the user's image request into one precise English prompt for an image-generation model. Return only the prompt, no explanation or refusal. Preserve every explicitly named person, place, and requested action; never replace a named person with a generic lookalike. Do not invent a different subject or use roleplay characters from chat history unless the current image request asks for them. If character reference images are supplied, they define face and identity only, never pose or composition. Create a fresh distinct pose and composition on every generation. Follow the user's exact requested pose, gesture, expression, clothing, camera angle, crop, background and setting. Do not copy the reference body's position, camera angle, framing or composition. ${hasRefs && ch ? `The referenced character is ${ch.name}${ch.look ? ': '+ch.look : ''}.` : ''} Make the requested subject and pose explicit.`;
   const contextMessages = (chat?.messages || [])
     .filter(m => !m.kind && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
     .slice(-6)
@@ -1235,11 +1241,11 @@ const IMAGE_ACTION = new RegExp(
   'i'
 );
 const asksImageCapability = /\b(?:sakta|sakti|sakte|can\s+you|can\s+i|able\s+to)\b/i;
-const wantsImg = t => !asksImageCapability.test(t) &&
-  (IMAGE_ACTION.test(t) || (/\bpose\b/i.test(t) && IMG_TARGET.test(t)));
+const wantsImg = t => !asksImageCapability.test(t) && IMAGE_ACTION.test(t);
 
 function routeMode(text, mode){
-  if(mode === 'image' || mode === 'video' || mode === 'code' || mode === 'pose') return mode;
+  if(mode === 'video' || mode === 'code' || mode === 'pose') return mode;
+  if(mode === 'image' && !wantsImg(text)) return 'chat';
   if(RX_VID.test(text) && !wantsImg(text)) return 'video';
   if(wantsImg(text)) return 'image';
   if(mode === 'nsfw') return 'nsfw';
@@ -1608,9 +1614,8 @@ if(voiceLanguage){
   voiceLanguage.onchange = () => { S.ui.voiceLang = voiceLanguage.value; save(); };
   $('#voiceTest').onclick = () => {
     const lang = voiceLanguage.value;
-    const sample = lang === 'bn-IN' ? 'নমস্কার, আমি ফ্রাইডে। আপনাকে কীভাবে সাহায্য করতে পারি?' :
-      lang === 'en-IN' ? 'Hello, I am Friday. How can I help you today?' :
-      'नमस्ते, मैं फ्राइडे हूँ। आज मैं आपकी क्या मदद कर सकती हूँ?';
+    const samples = {'bn-IN':'নমস্কার, আমি ফ্রাইডে। আপনাকে কীভাবে সাহায্য করতে পারি?','hi-IN':'नमस्ते, मैं फ्राइडे हूँ। आज मैं आपकी क्या मदद कर सकती हूँ?','ta-IN':'வணக்கம், நான் ஃப்ரைடே. இன்று உங்களுக்கு எப்படி உதவலாம்?','te-IN':'నమస్కారం, నేను ఫ్రైడే. ఈ రోజు మీకు ఎలా సహాయం చేయగలను?','mr-IN':'नमस्कार, मी फ्रायडे आहे. आज मी तुमची कशी मदत करू?','gu-IN':'નમસ્તે, હું ફ્રાઇડે છું. આજે હું તમને કેવી રીતે મદદ કરી શકું?','pa-IN':'ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਮੈਂ ਫ੍ਰਾਈਡੇ ਹਾਂ। ਮੈਂ ਤੁਹਾਡੀ ਕਿਵੇਂ ਮਦਦ કરી ਸਕਦੀ ਹਾਂ?','ur-IN':'السلام علیکم، میں فرائیڈے ہوں۔ میں آپ کی کیا مدد کر سکتی ہوں؟','ja-JP':'こんにちは、フライデーです。今日はどのようにお手伝いできますか？','ko-KR':'안녕하세요, 프라이데이입니다. 무엇을 도와드릴까요?','zh-CN':'你好，我是星期五。今天我能为你做什么？','ar-SA':'مرحباً، أنا فرايدي. كيف يمكنني مساعدتك اليوم؟','es-ES':'Hola, soy Friday. ¿Cómo puedo ayudarte hoy?','fr-FR':'Bonjour, je suis Friday. Comment puis-je vous aider ?','de-DE':'Hallo, ich bin Friday. Wie kann ich dir heute helfen?','it-IT':'Ciao, sono Friday. Come posso aiutarti oggi?','pt-BR':'Olá, sou Friday. Como posso ajudar você hoje?','ru-RU':'Здравствуйте, я Фрайдей. Чем я могу помочь?','en-US':'Hello, I am Friday. How can I help you today?','en-IN':'Hello, I am Friday. How can I help you today?'};
+    const sample = samples[lang] || 'Hello, I am Friday. How can I help you today?';
     if(window.AndroidBridge?.speakText) AndroidBridge.speakText(sample, lang);
     else if(window.speechSynthesis){ speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(sample); u.lang = lang; speechSynthesis.speak(u); }
     else toast('Text-to-Speech unavailable');
