@@ -935,6 +935,14 @@ function modelCandidates(key){
   const available = prov().models[key] || [];
   return [...new Set([S.sel[key], ...available].filter(Boolean))];
 }
+function apiFailure(operation, status, body){
+  let detail = String(body || '').slice(0,300);
+  try{ detail = JSON.parse(body).error?.message || detail; }catch(e){}
+  if(status === 429){
+    return `${operation} stopped: Agnes API rate limit reached (HTTP 429). Wait for quota reset or check your account plan. ${detail}`;
+  }
+  return `${operation} HTTP ${status} — ${detail}`;
+}
 async function streamChat(msgs, mode, onDelta){
   const p = prov();
   const key = (mode === 'nsfw' || S.unc) ? ((p.models.nsfw||[]).length ? 'nsfw' : 'chat') : (mode === 'code' ? 'code' : 'chat');
@@ -952,9 +960,9 @@ async function streamChat(msgs, mode, onDelta){
       })
     });
     if(res.ok) break;
-    const details = (await res.text()).slice(0,300);
+    const details = await res.text();
     if(res.status < 500 || i === candidates.length - 1){
-      throw new Error('HTTP '+res.status+' — '+details);
+      throw new Error(apiFailure('Chat', res.status, details));
     }
     toast(selected+' unavailable; trying '+candidates[i+1]);
   }
@@ -1012,7 +1020,7 @@ async function describeRef(dataUrl){
       if(S.sel.chat !== model){ S.sel.chat = model; save(); }
       return description;
     }
-    lastError = new Error('vision '+res.status+' — '+(await res.text()).slice(0,180));
+    lastError = new Error(apiFailure('Character photo vision', res.status, await res.text()));
     if(res.status < 500 || i === candidates.length - 1) throw lastError;
     toast(model+' unavailable; trying '+candidates[i+1]+' for character photo');
   }
@@ -1082,7 +1090,7 @@ async function editRequest(p, prompt, refs, model, size){
     fd.append('image', dataUrlToBlob(r), f);
   });
   const res = await fetch(U(p,'/images/edits'), { method:'POST', headers:{ 'Authorization':'Bearer '+p.apiKey }, body:fd });
-  if(!res.ok) throw new Error('HTTP '+res.status+' — '+(await res.text()).slice(0,140));
+  if(!res.ok) throw new Error(apiFailure('Character image edit', res.status, await res.text()));
   const url = await readImgJson(res);
   if(!url) throw new Error('no url');
   return url;
@@ -1105,7 +1113,7 @@ async function genRequest(p, body, requireReference = false){
         blockField(k); delete body[k]; continue;
       }
     }
-    throw new Error('HTTP '+res.status+' — '+txt.slice(0,160));
+    throw new Error(apiFailure('Image generation', res.status, txt));
   }
   throw new Error('Image failed');
 }
@@ -1118,7 +1126,12 @@ async function refsToText(refs){
     }catch(e){ errors.push(e.message || String(e)); }
   }
   if(!parts.length && refs.length){
-    throw new Error('Character reference read nahi ho paya. Provider ka Chat model vision/image input support nahi karta ya API ne image reject ki. Vision-capable Chat model select karke dobara try karo.' + (errors[0] ? ' ('+errors[0]+')' : ''));
+    const first = errors[0] || '';
+    if(/rate limit reached/i.test(first)) throw new Error(first);
+    if(/HTTP 5\d\d|temporarily unavailable/i.test(first)){
+      throw new Error('Agnes vision service is unavailable right now. Character reference was not ignored and no random image was generated. ' + first);
+    }
+    throw new Error('Agnes could not read the character photo. Check that the selected Chat model supports image input.' + (first ? ' ('+first+')' : ''));
   }
   return parts.join(' ');
 }
@@ -1137,6 +1150,7 @@ async function genImage(promptIn, opts = {}){
       S.editsOk = true; save();
       return url;
     }catch(e){
+      if(/\bHTTP 429\b/.test(e.message || '')) throw new Error(e.message);
       lastErr = e;
     }
   }
@@ -1192,7 +1206,7 @@ async function genVideo(prompt){
     body: JSON.stringify({ model: modelFor('video'), prompt, width:w, height:h,
       num_frames:Number(S.gen.frames), frame_rate:Number(S.gen.fps) })
   });
-  if(!res.ok) throw new Error('HTTP '+res.status+' — '+(await res.text()).slice(0,250));
+  if(!res.ok) throw new Error(apiFailure('Video generation', res.status, await res.text()));
   const j = await res.json();
   const id = j.video_id || j.data?.video_id || j.task_id || j.data?.task_id || j.id;
   if(!id) throw new Error('No video_id: '+JSON.stringify(j).slice(0,160));

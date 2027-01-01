@@ -190,3 +190,91 @@ test("character-photo vision retries the next configured chat model", async () =
   assert.deepEqual(models, ["agnes-2.5-flash", "agnes-2.0-flash"]);
   assert.equal(state.sel.chat, "agnes-2.0-flash");
 });
+
+test("chat stops on a 429 without sending fallback requests", async () => {
+  const requests = [];
+  const context = {
+    S: { sel: { chat: "agnes-2.5-flash" }, unc: 0, gen: { temp: 0.7, max: 2048, codeMax: 4096 } },
+    AbortController,
+    TextDecoder,
+    prov: () => ({ apiKey: "test-key", models: { chat: ["agnes-2.5-flash", "agnes-2.0-flash"] } }),
+    U: () => "https://api.example/chat/completions",
+    H: () => ({ Authorization: "Bearer test-key" }),
+    save: () => {},
+    toast: () => {},
+    fetch: async (_url, options) => {
+      requests.push(JSON.parse(options.body).model);
+      return {
+        ok: false,
+        status: 429,
+        text: async () => JSON.stringify({ error: { message: "free user API rate limit" } }),
+      };
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    `${sourceBetween("function modelCandidates(", "/* ============ image gen ============")}\n` +
+      "this.run = streamChat;",
+    context,
+  );
+
+  await assert.rejects(
+    context.run([], "chat", () => {}),
+    /rate limit reached \(HTTP 429\).*free user API rate limit/,
+  );
+  assert.deepEqual(requests, ["agnes-2.5-flash"]);
+});
+
+test("a character image-edit 429 skips the extra vision API request", async () => {
+  let visionCalls = 0;
+  const context = {
+    S: { unc: 0, nude: 0, blocked: [], gen: { size: "1024x1024" } },
+    prov: () => ({ models: { nsfwImage: [] } }),
+    modelFor: () => "image-model",
+    editRequest: async () => {
+      throw new Error("Character image edit stopped: Agnes API rate limit reached (HTTP 429).");
+    },
+    refsToText: async () => {
+      visionCalls++;
+      return "description";
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    `${sourceBetween("async function genImage(", "function deepFind")}\nthis.run = genImage;`,
+    context,
+  );
+
+  await assert.rejects(
+    context.run("character portrait", { refs: ["data:image/jpeg;base64,AA=="] }),
+    /rate limit reached \(HTTP 429\)/,
+  );
+  assert.equal(visionCalls, 0);
+});
+
+test("image generation reports the Agnes quota limit instead of a generic HTTP error", async () => {
+  const context = {
+    REF_FIELDS: ["image", "reference_images"],
+    H: () => ({ Authorization: "Bearer test-key" }),
+    U: () => "https://api.example/images/generations",
+    fetch: async () => ({
+      ok: false,
+      status: 429,
+      text: async () => JSON.stringify({ error: { message: "free users have a request limit" } }),
+    }),
+    blockField: () => {},
+    S: { blocked: [] },
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    `${sourceBetween("function apiFailure(", "async function streamChat")}\n` +
+      `${sourceBetween("const REF_FIELDS =", "async function refsToText")}\n` +
+      "this.run = genRequest;",
+    context,
+  );
+
+  await assert.rejects(
+    context.run({ apiKey: "test-key" }, { model: "image-model", prompt: "portrait" }),
+    /rate limit reached \(HTTP 429\).*free users have a request limit/,
+  );
+});
