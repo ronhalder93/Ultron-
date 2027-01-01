@@ -1241,7 +1241,8 @@ const IMAGE_ACTION = new RegExp(
   'i'
 );
 const asksImageCapability = /\b(?:sakta|sakti|sakte|can\s+you|can\s+i|able\s+to)\b/i;
-const wantsImg = t => !asksImageCapability.test(t) && IMAGE_ACTION.test(t);
+const wantsImg = t => !asksImageCapability.test(t) &&
+  (IMAGE_ACTION.test(t) || (/\bpose\b/i.test(t) && IMG_TARGET.test(t)));
 
 function routeMode(text, mode){
   if(mode === 'video' || mode === 'code' || mode === 'pose') return mode;
