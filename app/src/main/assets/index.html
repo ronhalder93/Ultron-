@@ -330,6 +330,10 @@ nav.off{display:none}
     <textarea class="inp" id="cPers" rows="4" placeholder="kaise bolti hai, mood, relation, kya pasand hai…"></textarea>
     <label class="fl">Greeting</label>
     <textarea class="inp" id="cGreet" rows="2" placeholder="Hi… aa gaye tum?"></textarea>
+    <label class="fl">Long-term memory</label>
+    <textarea class="inp" id="cMemory" rows="4" placeholder="Important facts: nickname, likes, promises, shared events…"></textarea>
+    <label class="fl">Character voice language</label>
+    <select class="inp" id="cVoiceLang"><option value="auto">Auto (based on country)</option><option value="hi-IN">Hindi</option><option value="bn-IN">Bengali</option><option value="en-IN">English (India)</option><option value="ja-JP">Japanese</option><option value="ko-KR">Korean</option><option value="fr-FR">French</option><option value="pt-BR">Portuguese</option><option value="es-ES">Spanish</option><option value="ar-SA">Arabic</option><option value="it-IT">Italian</option><option value="tr-TR">Turkish</option></select>
     <label class="fl">Profile image</label>
     <div class="row"><button class="btn pri" id="cFastAva" style="flex:1">⚡ Fast profile IMG</button><button class="btn" id="cAva" style="flex:1">Upload / ref IMG</button><button class="btn dan" id="cAvaClear">Clear</button></div>
     <p class="note">Fast IMG Agnes se profile portrait banata hai. Upload / ref IMG tumhari supplied face reference set karta hai.</p>
@@ -388,6 +392,7 @@ nav.off{display:none}
           <button class="btn pri" id="voiceTest" style="flex:1">▶ Test voice</button>
           <button class="btn" id="voiceStop">■ Stop</button>
         </div>
+        <label class="srow" style="padding:12px 0;border:0"><input type="checkbox" id="autoSpeak" style="width:20px;height:20px"/> <span class="lb">Hands-free replies<small>Automatically speak new AI replies</small></span></label>
         <p class="note">FRIDAY prefers a female-sounding, high-quality voice when your Android TTS engine provides one. Available languages and naturalness depend on installed voice packs; add more in Android Text-to-Speech settings.</p>
       </div>
     </div>
@@ -928,13 +933,13 @@ function msgNode(m, i, chat){
   }
   if(!isU && m.content && !m.kind){
     const sb = document.createElement('button'); sb.className = 'tb'; sb.textContent = '🔊 Speak';
-    sb.onclick = () => {
-      const lang = S.ui.voiceLang || 'hi-IN';
-      if(window.AndroidBridge?.speakText) AndroidBridge.speakText(m.content, lang);
-      else if(window.speechSynthesis){ speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(m.content); u.lang = lang; speechSynthesis.speak(u); }
-      else toast('Text-to-Speech unavailable');
-    };
+    sb.onclick = () => speakReply(chat, m.content);
     tl.appendChild(sb);
+    if(chat.groupIds?.length){
+      const gb = document.createElement('button'); gb.className = 'tb'; gb.textContent = '👭 Group voices';
+      gb.onclick = () => speakReply(chat, m.content, true);
+      tl.appendChild(gb);
+    }
   }
   if(!isU){
     const rb = document.createElement('button'); rb.className = 'tb'; rb.textContent = '↻ Retry';
@@ -957,6 +962,44 @@ document.addEventListener('click', e => {
     if(w){ w.document.open(); w.document.write(CODE_STORE[t.dataset.prev]?.code || ''); w.document.close(); }
   }
 });
+
+/* ================= long-term memory + voice ================= */
+function captureMemory(chat, text){
+  if(!text || !/\b(remember|yaad\s+rakh|yaad\s+rakhna|mat\s+bhoolna|don't\s+forget)\b/i.test(text)) return;
+  const fact = text.replace(/^.*?\b(?:remember|yaad\s+rakh(?:na)?|mat\s+bhoolna|don't\s+forget)\b\s*(?:ki|that)?\s*/i,'').trim();
+  if(!fact) return;
+  const members=(chat.groupIds||[]).map(id=>S.chars.find(c=>c.id===id)).filter(Boolean);
+  const target=members.find(c=>fact.toLowerCase().includes(c.name.toLowerCase()));
+  if(target) target.memory=[target.memory,fact].filter(Boolean).join('\n').slice(-5000);
+  else if(members.length) chat.memory=[chat.memory,fact].filter(Boolean).join('\n').slice(-5000);
+  else { const c=charOf(chat); if(c) c.memory=[c.memory,fact].filter(Boolean).join('\n').slice(-5000); }
+  save();
+}
+const COUNTRY_VOICE={'India':'hi-IN','Bangladesh':'bn-IN','Japan':'ja-JP','South Korea':'ko-KR','United States':'en-US','France':'fr-FR','Brazil':'pt-BR','Nigeria':'en-US','Turkey':'tr-TR','Italy':'it-IT','Australia':'en-AU','Mexico':'es-ES'};
+function characterVoice(c){ return c?.voiceLang && c.voiceLang!=='auto' ? c.voiceLang : COUNTRY_VOICE[c?.country] || S.ui.voiceLang || 'hi-IN'; }
+function speakQueued(text, lang){
+  if(!text) return;
+  if(window.AndroidBridge?.speakTextQueued){ AndroidBridge.speakTextQueued(text,lang); return; }
+  if(window.speechSynthesis){ const u=new SpeechSynthesisUtterance(text); u.lang=lang; speechSynthesis.speak(u); }
+}
+function speakReply(chat, content, forceGroup=false){
+  const group=(chat?.groupIds||[]).map(id=>S.chars.find(c=>c.id===id)).filter(Boolean);
+  if(group.length && (forceGroup || content.split('\n').some(x=>/^.{1,32}:\s*.+/.test(x)))){
+    if(window.AndroidBridge?.stopSpeaking) AndroidBridge.stopSpeaking();
+    if(window.speechSynthesis) speechSynthesis.cancel();
+    let spoken=0;
+    content.split('\n').forEach(line=>{
+      const m=line.match(/^\s*([^:]{1,32}):\s*(.+)$/); if(!m) return;
+      const who=group.find(c=>c.name.toLowerCase()===m[1].trim().toLowerCase());
+      if(who){ speakQueued(m[2],characterVoice(who)); spoken++; }
+    });
+    if(spoken) return;
+  }
+  const c=charOf(chat), lang=c?characterVoice(c):(S.ui.voiceLang||'hi-IN');
+  if(window.AndroidBridge?.speakText) AndroidBridge.speakText(content,lang);
+  else if(window.speechSynthesis){ speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(content); u.lang=lang; speechSynthesis.speak(u); }
+  else toast('Text-to-Speech unavailable');
+}
 
 /* ================= api ================= */
 const H = p => ({ 'Content-Type':'application/json', 'Authorization':'Bearer ' + p.apiKey });
@@ -999,6 +1042,7 @@ You are NOT an assistant right now. You ARE ${ch.name}.
 ${ch.tag ? 'Who you are: ' + ch.tag + '.' : ''}
 ${ch.look ? 'Your body and look: ' + ch.look + '.' : ''}
 ${ch.persona ? 'Your personality, mood and how you talk: ' + ch.persona + '.' : ''}
+${ch.memory ? 'Long-term memories and facts you must retain: ' + ch.memory + '.' : ''}
 
 RULES:
 - Always first person ("main/tum"), never third person, never "as an AI".
@@ -1012,10 +1056,11 @@ RULES:
   }
   const groupChars=(chat?.groupIds||[]).map(id=>S.chars.find(c=>c.id===id)).filter(Boolean);
   if(groupChars.length){
+    const groupMemory = chat?.memory ? '\nShared group memories: ' + chat.memory : '';
     blocks.push(`=== GROUP ROOM: ${groupChars.map(c=>c.name).join(', ')} ===
 You coordinate a lively group chat with these adult fictional characters. Keep their voices distinct:
 ${groupChars.map(c=>`- ${c.name} (${c.country||c.tag||'background'}): ${c.look||''}. Personality: ${c.persona||c.tag||'friendly, expressive'}.`).join('\\n')}
-Reply as a natural group conversation. Let relevant characters speak in separate short lines prefixed with their names, e.g. "Name: ...". Do not make everyone speak every turn. They may react to one another and the user. Never merge identities.`);
+Reply as a natural group conversation. Let relevant characters speak in separate short lines prefixed with their names, e.g. "Name: ...". Do not make everyone speak every turn. They may react to one another and the user. Never merge identities.${groupMemory}`);
   }
   return blocks.join('\n\n');
 }
@@ -1295,6 +1340,7 @@ async function send(){
   const chat = activeChat();
   chat.mode = mode;
   chat.messages.push({ role:'user', content:text, files:attachments.slice(), ts:Date.now() });
+  captureMemory(chat, text);
   if(chat.title === 'New chat') chat.title = (text || attachments[0]?.name || mode).slice(0,44);
   input.value = ''; input.style.height = 'auto';
   attachments = []; drawAtt();
@@ -1329,6 +1375,7 @@ async function chatRun(chat, mode){
       ], mode, d => { out += d; q(); });
     }
     node.content = out.trim(); paint(); save();
+    if(S.ui.autoSpeak && node.content) speakReply(chat, node.content);
   }catch(e){
     node.content = out + '\n\n> ⚠️ ' + e.message; paint(); save(); toast(e.message.slice(0,80));
   }finally{ busy = false; setSend(false); ctrl = null; setStatus(''); }
@@ -1421,7 +1468,7 @@ function drawChars(){
     const d = document.createElement('div'); d.className = 'citem';
     d.innerHTML = '<div class="ph2">'+(c.avatar?'<img src="'+c.avatar+'">':'🎭')+'</div>'
       + '<div class="inf"><b>'+esc(c.name)+'</b><small>'+esc([c.country,c.tag].filter(Boolean).join(' · '))+'</small></div>'
-      + '<div class="acts"><button class="pri" data-act="chat">Chat</button><button data-act="fast">⚡ IMG</button><button data-act="edit">Edit</button></div>';
+      + '<div class="acts"><button class="pri" data-act="chat">Chat</button><button data-act="fast">⚡ IMG</button><button data-act="edit">Edit</button><button data-act="del">✕</button></div>';
     d.querySelector('[data-act="fast"]').onclick=()=>{openChar(c.id);setTimeout(()=>$('#cFastAva').click(),80);};
     d.querySelector('[data-act="chat"]').onclick = () => startChar(c);
     d.querySelector('[data-act="edit"]').onclick = () => openChar(c.id);
@@ -1460,6 +1507,7 @@ function openChar(id){
   const c = id ? S.chars.find(x => x.id === id) : null;
   $('#cName').value = c?.name||''; $('#cCountry').value = c?.country||''; $('#cTag').value = c?.tag||'';
   $('#cLook').value = c?.look||''; $('#cPers').value = c?.persona||''; $('#cGreet').value = c?.greet||'';
+  $('#cMemory').value = c?.memory||''; $('#cVoiceLang').value = c?.voiceLang||'auto';
   drawCharRefs(); go('char');
 }
 function drawCharRefs(){
@@ -1503,6 +1551,7 @@ $('#cSave').onclick = () => {
   c.country = $('#cCountry').value.trim();
   c.tag = $('#cTag').value.trim(); c.look = $('#cLook').value.trim();
   c.persona = $('#cPers').value.trim(); c.greet = $('#cGreet').value.trim();
+  c.memory = $('#cMemory').value.trim(); c.voiceLang = $('#cVoiceLang').value || 'auto';
   save(); toast('Saved'); go('chars'); drawChars();
 };
 $('#cDel').onclick = () => { if(!editingChar) return; S.chars = S.chars.filter(x => x.id !== editingChar); save(); go('chars'); drawChars(); toast('Deleted'); };
@@ -1682,6 +1731,8 @@ $('#mic').onclick = startMic;
 const voiceLanguage = $('#voiceLanguage');
 if(voiceLanguage){
   voiceLanguage.value = S.ui.voiceLang || 'hi-IN';
+  $('#autoSpeak').checked = !!S.ui.autoSpeak;
+  $('#autoSpeak').onchange = () => { S.ui.autoSpeak=$('#autoSpeak').checked; save(); toast(S.ui.autoSpeak?'Hands-free replies ON':'Hands-free replies OFF'); };
   voiceLanguage.onchange = () => { S.ui.voiceLang = voiceLanguage.value; save(); };
   $('#voiceTest').onclick = () => {
     const lang = voiceLanguage.value;
