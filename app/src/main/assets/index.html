@@ -1668,6 +1668,7 @@ function topBar(){
     sel.onchange = e => { S.sel[key] = e.target.value; save(); };
     mid.appendChild(sel); t.appendChild(mid);
     t.appendChild(uncBtn());
+    t.appendChild(voiceBtn());
     t.appendChild(mk('rnd', GEAR, () => go('settings')));
   } else if(screen === 'images' || screen === 'more' || screen === 'chars'){
     t.appendChild(mk('rnd', MENU, openDrawer));
