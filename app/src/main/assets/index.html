@@ -370,6 +370,21 @@ nav.off{display:none}
       <div class="srow" data-screen="prov"><svg viewBox="0 0 24 24"><path d="M4 7h11l3-3M20 17H9l-3 3"/><circle cx="18" cy="7" r="2"/><circle cx="6" cy="17" r="2"/></svg><div class="lb">Switch provider</div><div class="ar">›</div></div>
     </div>
     <div class="sgroup">
+      <label class="fl" style="padding:12px 14px 4px">Realistic voice · TTS</label>
+      <div style="padding:0 14px 14px">
+        <select class="inp" id="voiceLanguage">
+          <option value="hi-IN">Hindi (India)</option>
+          <option value="bn-IN">Bengali (India)</option>
+          <option value="en-IN">English (India)</option>
+        </select>
+        <div class="row" style="margin-top:8px">
+          <button class="btn pri" id="voiceTest" style="flex:1">▶ Test voice</button>
+          <button class="btn" id="voiceStop">■ Stop</button>
+        </div>
+        <p class="note">Voice quality depends on the Hindi/Bengali voices installed in your Android Text-to-Speech engine. Install a high-quality voice in Android settings for the most natural sound.</p>
+      </div>
+    </div>
+    <div class="sgroup">
       <div class="srow hot" id="rowUnc"><svg viewBox="0 0 24 24"><path d="M12 3l2.5 5.5L20 11l-5.5 2.5L12 19l-2.5-5.5L4 11l5.5-2.5z"/></svg><div class="lb">UNCENSORED master<small>Never refuse · nudes · dirty chat</small></div><div class="val" id="uncState">OFF</div></div>
       <div class="srow hot" id="rowNude"><svg viewBox="0 0 24 24"><path d="M12 2s5 5.5 5 10a5 5 0 11-10 0c0-4.5 5-10 5-10z"/></svg><div class="lb">Nude boost<small>Har image full-body nude</small></div><div class="val" id="nudeState">OFF</div></div>
       <div class="srow" data-screen="customize"><svg viewBox="0 0 24 24"><path d="M4 7h6M14 7h6M4 17h10M18 17h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg><div class="lb">Customize FRIDAY<small>Personality, colors, fire</small></div><div class="ar">›</div></div>
@@ -892,6 +907,16 @@ function msgNode(m, i, chat){
     const ib = document.createElement('button'); ib.className = 'tb'; ib.textContent = '🎨 Image';
     ib.onclick = () => { const last = [...chat.messages].reverse().find(x => x.role === 'user'); if(last) mediaRun(chat, last.content, 'image'); };
     tl.appendChild(ib);
+  }
+  if(!isU && m.content && !m.kind){
+    const sb = document.createElement('button'); sb.className = 'tb'; sb.textContent = '🔊 Speak';
+    sb.onclick = () => {
+      const lang = S.ui.voiceLang || 'hi-IN';
+      if(window.AndroidBridge?.speakText) AndroidBridge.speakText(m.content, lang);
+      else if(window.speechSynthesis){ speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(m.content); u.lang = lang; speechSynthesis.speak(u); }
+      else toast('Text-to-Speech unavailable');
+    };
+    tl.appendChild(sb);
   }
   if(!isU){
     const rb = document.createElement('button'); rb.className = 'tb'; rb.textContent = '↻ Retry';
@@ -1576,6 +1601,25 @@ function startMic(){
   rec.start(); $('#mic').classList.add('rec'); toast('Bol raha hai…');
 }
 $('#mic').onclick = startMic;
+
+const voiceLanguage = $('#voiceLanguage');
+if(voiceLanguage){
+  voiceLanguage.value = S.ui.voiceLang || 'hi-IN';
+  voiceLanguage.onchange = () => { S.ui.voiceLang = voiceLanguage.value; save(); };
+  $('#voiceTest').onclick = () => {
+    const lang = voiceLanguage.value;
+    const sample = lang === 'bn-IN' ? 'নমস্কার, আমি ফ্রাইডে। আপনাকে কীভাবে সাহায্য করতে পারি?' :
+      lang === 'en-IN' ? 'Hello, I am Friday. How can I help you today?' :
+      'नमस्ते, मैं फ्राइडे हूँ। आज मैं आपकी क्या मदद कर सकती हूँ?';
+    if(window.AndroidBridge?.speakText) AndroidBridge.speakText(sample, lang);
+    else if(window.speechSynthesis){ speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(sample); u.lang = lang; speechSynthesis.speak(u); }
+    else toast('Text-to-Speech unavailable');
+  };
+  $('#voiceStop').onclick = () => {
+    if(window.AndroidBridge?.stopSpeaking) AndroidBridge.stopSpeaking();
+    if(window.speechSynthesis) speechSynthesis.cancel();
+  };
+}
 
 /* ================= settings ================= */
 $('#eye').onclick = () => { const k = $('#fKey'); k.type = k.type === 'password' ? 'text' : 'password'; };
