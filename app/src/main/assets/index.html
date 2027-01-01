@@ -184,17 +184,20 @@ label.fl{display:block;font-size:11px;font-weight:700;color:var(--dim);text-tran
 .note{font-size:11.5px;color:var(--dim);line-height:1.55;margin-top:10px}
 
 .cgrid{display:grid;grid-template-columns:1fr 1fr;gap:11px}
-.citem{border:1px solid var(--line);background:var(--card);border-radius:20px;overflow:hidden;display:flex;flex-direction:column;
-  box-shadow:0 3px 14px rgba(13,17,23,.05)}
-.citem .ph2{aspect-ratio:1;background:#eef3fb;display:grid;place-items:center;overflow:hidden;font-size:30px;color:#b8c2d4}
-.citem .ph2 img{width:100%;height:100%;object-fit:cover}
-.citem .inf{padding:9px 11px}
-.citem b{display:block;font-size:13.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.citem small{display:block;font-size:11px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.citem .acts{display:flex;gap:5px;padding:0 9px 10px}
-.citem .acts button{flex:1;font-size:11px;font-weight:700;padding:7px 0;border-radius:10px;
-  border:1px solid var(--line);background:#f4f7fc;color:#3d4553}
-.citem .acts button.pri{background:linear-gradient(100deg,var(--n1),var(--n2));color:#05131c;border-color:transparent}
+.cgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding-bottom:18px}
+.citem{position:relative;border:1px solid rgba(255,255,255,.2);background:#171827;border-radius:22px;overflow:hidden;display:flex;flex-direction:column;min-width:0;box-shadow:0 8px 24px rgba(13,17,23,.16)}
+.citem .ph2{position:relative;aspect-ratio:3/4;background:linear-gradient(145deg,#30244d,#172b43);display:grid;place-items:center;overflow:hidden;font-size:38px;color:#d8c9ff}
+.citem .ph2 img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .35s}
+.citem:active .ph2 img{transform:scale(1.04)}
+.citem .ph2:after{content:'';position:absolute;inset:45% 0 0;background:linear-gradient(transparent,rgba(9,8,20,.88));pointer-events:none}
+.citem .inf{position:absolute;left:0;right:0;bottom:66px;padding:12px 12px 5px;color:white;z-index:1}
+.citem b{display:block;font-size:16px;font-weight:750;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:0 2px 8px #0009}
+.citem small{display:block;font-size:11px;color:#eee;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:0 1px 5px #000}
+.citem .acts{display:flex;gap:6px;padding:8px;background:#171827}
+.citem .acts button{flex:1;min-width:0;font-size:11px;font-weight:750;padding:9px 2px;border-radius:11px;border:1px solid #ffffff22;background:#ffffff12;color:white}
+.citem .acts button.pri{background:linear-gradient(110deg,#ff4da6,#9b5cff);color:white;border-color:transparent}
+.char-top{display:flex;gap:8px;align-items:center;margin:4px 0 12px}.char-top .inp{flex:1;background:var(--card)}
+.char-count{font-size:12px;color:var(--dim);white-space:nowrap}
 .refs{display:flex;gap:8px;flex-wrap:wrap}
 .refs .rf{width:76px;height:76px;border-radius:13px;overflow:hidden;border:1px solid var(--line);position:relative}
 .refs .rf img{width:100%;height:100%;object-fit:cover}
@@ -315,7 +318,8 @@ nav.off{display:none}
   </section>
 
   <section class="scr" id="s-chars">
-    <div class="ghead">Roleplay characters</div>
+    <div class="ghead">Discover characters</div>
+    <div class="char-top"><input class="inp" id="charSearch" placeholder="Search characters or country…"><span class="char-count" id="charCount">0 characters</span></div>
     <div class="cgrid" id="charGrid"></div>
     <div class="row" style="margin-top:12px"><button class="btn pri" id="newChar" style="flex:1">＋ New character</button><button class="btn" id="seedGirls" style="flex:1">🌍 Add 12 countries</button></div><button class="btn full" id="newGroup" style="margin-top:8px">👭 Create group chat</button>
     <p class="note">Character banao, uski ref images daalo, uske roop me chat karo. Character chat me 📸 Pose se apni photo ke sath uski pose image bana sakte ho.</p>
@@ -1060,7 +1064,7 @@ RULES:
     blocks.push(`=== GROUP ROOM: ${groupChars.map(c=>c.name).join(', ')} ===
 You coordinate a lively group chat with these adult fictional characters. Keep their voices distinct:
 ${groupChars.map(c=>`- ${c.name} (${c.country||c.tag||'background'}): ${c.look||''}. Personality: ${c.persona||c.tag||'friendly, expressive'}.`).join('\\n')}
-Reply as a natural group conversation. Let relevant characters speak in separate short lines prefixed with their names, e.g. "Name: ...". Do not make everyone speak every turn. They may react to one another and the user. Never merge identities.${groupMemory}`);
+Reply as a natural group conversation. On EVERY turn write 2 or 3 short speaker lines, each on its own line and prefixed exactly with one selected character name. Use only names in this room. Give each a distinct voice and let them react to the user and one another. Never answer as a generic assistant, never merge identities, and never omit the name prefix.${groupMemory}`);
   }
   return blocks.join('\n\n');
 }
@@ -1459,23 +1463,27 @@ $('#poseBtn').onclick = () => {
 
 /* ================= characters ================= */
 function drawChars(){
-  const g = $('#charGrid'); g.innerHTML = '';
-  if(!S.chars.length){
-    g.innerHTML = '<div class="note" style="grid-column:1/-1">Abhi koi character nahi. ＋ se banao.</div>';
-    return;
-  }
-  S.chars.forEach(c => {
-    const d = document.createElement('div'); d.className = 'citem';
-    d.innerHTML = '<div class="ph2">'+(c.avatar?'<img src="'+c.avatar+'">':'🎭')+'</div>'
-      + '<div class="inf"><b>'+esc(c.name)+'</b><small>'+esc([c.country,c.tag].filter(Boolean).join(' · '))+'</small></div>'
-      + '<div class="acts"><button class="pri" data-act="chat">Chat</button><button data-act="fast">⚡ IMG</button><button data-act="edit">Edit</button><button data-act="del">✕</button></div>';
+  const g=$('#charGrid');g.innerHTML='';
+  const q=($('#charSearch')?.value||'').trim().toLowerCase();
+  const list=S.chars.filter(c=>!q||[c.name,c.country,c.tag,c.persona].join(' ').toLowerCase().includes(q));
+  $('#charCount').textContent=S.chars.length+' characters';
+  if(!S.chars.length){g.innerHTML='<div class="note" style="grid-column:1/-1">Loading character collection…</div>';return;}
+  if(!list.length){g.innerHTML='<div class="note" style="grid-column:1/-1">No matching characters.</div>';return;}
+  list.forEach(c=>{
+    const d=document.createElement('div');d.className='citem';
+    const img=c.avatar||characterPortrait(c.country);
+    d.innerHTML='<div class="ph2"><img loading="lazy" src="'+esc(img)+'" alt="'+esc(c.name)+'"></div>'
+      +'<div class="inf"><b>'+esc(c.name)+'</b><small>'+esc([c.country,c.tag].filter(Boolean).join(' · '))+'</small></div>'
+      +'<div class="acts"><button class="pri" data-act="chat">Chat</button><button data-act="fast">⚡ IMG</button><button data-act="edit">Edit</button></div>';
+    d.querySelector('img').onerror=function(){this.style.display='none';this.parentElement.textContent='🎭';};
     d.querySelector('[data-act="fast"]').onclick=()=>{openChar(c.id);setTimeout(()=>$('#cFastAva').click(),80);};
-    d.querySelector('[data-act="chat"]').onclick = () => startChar(c);
-    d.querySelector('[data-act="edit"]').onclick = () => openChar(c.id);
-    d.querySelector('[data-act="del"]').onclick = () => { S.chars = S.chars.filter(x => x.id !== c.id); save(); drawChars(); toast('Deleted'); };
+    d.querySelector('[data-act="chat"]').onclick=()=>startChar(c);
+    d.querySelector('[data-act="edit"]').onclick=()=>openChar(c.id);
     g.appendChild(d);
   });
 }
+const COUNTRY_PORTRAITS={'India':'https://randomuser.me/api/portraits/women/44.jpg','Bangladesh':'https://randomuser.me/api/portraits/women/68.jpg','Japan':'https://randomuser.me/api/portraits/women/24.jpg','South Korea':'https://randomuser.me/api/portraits/women/32.jpg','United States':'https://randomuser.me/api/portraits/women/47.jpg','France':'https://randomuser.me/api/portraits/women/52.jpg','Brazil':'https://randomuser.me/api/portraits/women/61.jpg','Nigeria':'https://randomuser.me/api/portraits/women/75.jpg','Turkey':'https://randomuser.me/api/portraits/women/79.jpg','Italy':'https://randomuser.me/api/portraits/women/83.jpg','Australia':'https://randomuser.me/api/portraits/women/90.jpg','Mexico':'https://randomuser.me/api/portraits/women/95.jpg'};
+function characterPortrait(country){return COUNTRY_PORTRAITS[country]||'https://randomuser.me/api/portraits/women/12.jpg';}
 function startChar(c){
   let chat=S.chats.find(x=>(x.chatType||'character')==='character' && x.charId===c.id);
   if(!chat){ chat={id:uid(),title:c.name,mode:'nsfw',chatType:'character',charId:c.id,messages:[]}; S.chats.unshift(chat); if(c.greet) chat.messages.push({role:'assistant',content:c.greet,ts:Date.now()}); }
@@ -1543,7 +1551,17 @@ const COUNTRY_GIRLS=[
  ['Australia','Chloe','English; outdoorsy, relaxed and cheeky','Sunlit blonde hair, natural coastal style'],
  ['Mexico','Valentina','Spanish and English; lively, caring and confident','Long dark hair, colorful contemporary style']
 ];
-$('#seedGirls').onclick=()=>{let added=0;COUNTRY_GIRLS.forEach(([country,name,persona,look])=>{if(S.chars.some(c=>c.country===country))return;S.chars.push({id:uid(),name,country,tag:'21+ · '+country,look,persona,greet:`Hi! I'm ${name}. Nice to meet you 😊`,avatar:'',refs:[]});added++;});save();drawChars();toast(added?added+' country characters added':'12 country characters already added');};
+function ensureCountryGirls(){
+  let added=0,updated=0;
+  COUNTRY_GIRLS.forEach(([country,name,persona,look])=>{
+    let c=S.chars.find(x=>x.country===country);
+    if(!c){c={id:uid(),name,country,tag:'21+ · '+country,look,persona,greet:'Hi! I am '+name+'. Nice to meet you 😊',avatar:characterPortrait(country),refs:[],voiceLang:'auto'};S.chars.push(c);added++;}
+    else if(!c.avatar){c.avatar=characterPortrait(country);updated++;}
+  });
+  save();return {added,updated};
+}
+$('#seedGirls').onclick=()=>{const r=ensureCountryGirls();drawChars();toast(r.added?r.added+' characters added with portraits':r.updated?'Character portraits refreshed':'12 country characters ready');};
+$('#charSearch').oninput=drawChars;
 $('#newGroup').onclick=createGroupChat;
 $('#cSave').onclick = () => {
   const c = editingChar ? S.chars.find(x => x.id === editingChar) : null; if(!c) return;
@@ -1873,6 +1891,7 @@ const SUGS = [
 ];
 function boot(){
   applyUI();
+  ensureCountryGirls();
   $('#greet').textContent = 'Happy ' + DAYS[new Date().getDay()];
   const s = SUGS[Math.floor(Math.random()*SUGS.length)];
   $('#sugEm').textContent = s[0]; $('#sugT').textContent = s[1]; $('#sugS').textContent = s[2];
