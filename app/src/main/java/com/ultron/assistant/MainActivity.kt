@@ -77,13 +77,19 @@ class MainActivity : Activity() {
     private fun configureTtsVoice(languageTag: String) {
         val locale = Locale.forLanguageTag(languageTag)
         val engine = tts ?: return
-        val available = engine.voices.orEmpty().filter { it.locale.language == locale.language }
-        val preferred = available
-            .sortedWith(compareByDescending<Voice> { it.quality }.thenBy { it.isNetworkConnectionRequired })
-            .firstOrNull()
+        val allVoices = engine.voices.orEmpty()
+        val exactLocale = allVoices.filter { it.locale.toLanguageTag().equals(languageTag, ignoreCase = true) }
+        val sameLanguage = allVoices.filter { it.locale.language == locale.language }
+        val available = (exactLocale + sameLanguage).distinctBy { it.name }
+        val femaleHints = listOf("female", "woman", "zira", "samantha", "susan", "karen", "siri")
+        val preferred = available.sortedWith(
+            compareByDescending<Voice> { voice -> femaleHints.any { voice.name.contains(it, ignoreCase = true) } }
+                .thenByDescending { it.quality }
+                .thenBy { it.isNetworkConnectionRequired }
+        ).firstOrNull()
         if (preferred != null) engine.voice = preferred else engine.language = locale
-        engine.setSpeechRate(0.96f)
-        engine.setPitch(1.0f)
+        engine.setSpeechRate(0.94f)
+        engine.setPitch(1.08f)
     }
 
     private fun speakNow(text: String, languageTag: String) {
@@ -164,7 +170,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun speakText(text: String, languageTag: String) {
             runOnUiThread {
-                val lang = if (languageTag == "bn-IN") "bn-IN" else if (languageTag == "en-IN") "en-IN" else "hi-IN"
+                val lang = languageTag.takeIf { it.matches(Regex("[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*")) } ?: "hi-IN"
                 if (!ttsReady) {
                     pendingTtsText = text
                     pendingTtsLanguage = lang
@@ -185,7 +191,7 @@ class MainActivity : Activity() {
                         RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                         RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                     )
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (languageTag == "bn-IN") "bn-IN" else if (languageTag == "en-IN") "en-IN" else "hi-IN")
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag.takeIf { it.matches(Regex("[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*")) } ?: "hi-IN")
                     .putExtra(RecognizerIntent.EXTRA_PROMPT, "Agnes ke liye boliye")
                 try {
                     startActivityForResult(intent, SPEECH_REQUEST)
