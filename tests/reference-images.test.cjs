@@ -16,194 +16,140 @@ function sourceBetween(start, end) {
   return script.slice(startIndex, endIndex);
 }
 
-test("image-edit requests send every reference as a repeated image field", async () => {
-  let requestBody;
-  const context = {
-    FormData,
-    Blob,
-    U: (_provider, route) => `https://api.example${route}`,
-    dataUrlToBlob: () => new Blob(["ref"], { type: "image/jpeg" }),
-    fetch: async (_url, options) => {
-      requestBody = options.body;
-      return {
-        ok: true,
-        json: async () => ({ data: [{ url: "https://api.example/image.png" }] }),
-      };
+test("legacy saved Agnes models migrate without losing account data", () => {
+  const stored = {
+    apiKey: "test-key",
+    providers: [{
+      id: "agnes",
+      models: {
+        chat: ["agnes-2.5-flash", "agnes-2.0-flash"],
+        image: ["agnes-image-2.1-flash"],
+        video: ["agnes-video-v2.0"],
+      },
+    }],
+    sel: {
+      chat: "agnes-1.5-flash",
+      image: "agnes-image-2.0-flash",
+      video: "agnes-video-v2.0",
     },
-    readImgJson: async (response) => (await response.json()).data[0].url,
+    chats: [{ id: "saved-chat" }],
+    chars: [{ id: "saved-character" }],
+  };
+  const context = {
+    structuredClone,
+    localStorage: { getItem: () => JSON.stringify(stored) },
   };
   vm.createContext(context);
   vm.runInContext(
-    `${sourceBetween("async function editRequest(", "async function genRequest")}\nthis.run = editRequest;`,
+    `${sourceBetween("const DEFAULTS =", "function save()")}\nthis.run = load;`,
     context,
   );
 
-  const result = await context.run(
-    { apiKey: "test-key" },
-    "portrait",
-    ["data:image/jpeg;base64,AA==", "data:image/jpeg;base64,AQ=="],
-    "image-edit-model",
-    "1024x1024",
-  );
-
-  assert.equal(result, "https://api.example/image.png");
-  assert.equal(requestBody.getAll("image").length, 2);
-  assert.deepEqual(requestBody.getAll("image[]"), []);
+  const migrated = context.run();
+  assert.equal(migrated.apiKey, "test-key");
+  assert.deepEqual(Array.from(migrated.providers[0].models.chat), ["agnes-3.0-flash"]);
+  assert.deepEqual(Array.from(migrated.providers[0].models.image), ["agnes-image-2.5-flash"]);
+  assert.deepEqual(Array.from(migrated.providers[0].models.video), ["agnes-video-2.5"]);
+  assert.equal(migrated.sel.chat, "agnes-3.0-flash");
+  assert.equal(migrated.sel.image, "agnes-image-2.5-flash");
+  assert.equal(migrated.sel.video, "agnes-video-2.5");
+  assert.equal(migrated.chats[0].id, "saved-chat");
+  assert.equal(migrated.chars[0].id, "saved-character");
 });
 
-test("failed reference requests never fall back to an unreferenced random image", async () => {
+test("character-reference image generation uses Agnes Image 2.5 request format", async () => {
   const requests = [];
-  const state = { blocked: [], unc: 0, nude: 0, gen: { size: "1024x1024" } };
+  const provider = {
+    apiKey: "test-key",
+    models: { nsfwImage: [] },
+  };
   const context = {
-    S: state,
-    prov: () => ({ models: { nsfwImage: [] } }),
-    modelFor: () => "image-model",
-    editRequest: async () => {
-      throw new Error("edit endpoint unavailable");
-    },
-    refsToText: async () => "distinctive face, hairstyle, skin tone",
-    buildImgPrompt: (prompt) => prompt,
-    imgSize: () => "1024x1024",
-    toast: () => {},
-    save: () => {},
-    H: () => ({ "Content-Type": "application/json" }),
-    U: () => "https://api.example/images/generations",
-    blockField: (key) => {
-      if (!state.blocked.includes(key)) state.blocked.push(key);
-    },
-    fetch: async (_url, options) => {
-      const body = JSON.parse(options.body);
-      requests.push(body);
-      const refField = ["image", "reference_images", "ref_images", "image_urls"]
-        .find((key) => body[key] !== undefined);
-      if (refField) {
-        return {
-          ok: false,
-          status: 400,
-          text: async () => JSON.stringify({ param: refField, message: "unsupported" }),
-        };
-      }
+    S: { gen: { size: "1024x1024" }, unc: 0, nude: 0 },
+    prov: () => provider,
+    modelFor: (key) => ({
+      image: "agnes-image-2.5-flash",
+      nsfwImage: "agnes-image-2.5-flash",
+    })[key],
+    H: () => ({ Authorization: "Bearer test-key", "Content-Type": "application/json" }),
+    U: (_p, route) => `https://api.example/v1${route}`,
+    fetch: async (url, options) => {
+      requests.push({ url, body: JSON.parse(options.body) });
       return {
         ok: true,
-        json: async () => ({ data: [{ url: "https://api.example/random.png" }] }),
+        json: async () => ({ data: [{ url: "https://api.example/character.png" }] }),
       };
     },
-    readImgJson: async (response) => (await response.json()).data[0].url,
   };
   vm.createContext(context);
   vm.runInContext(
-    `${sourceBetween("const REF_FIELDS =", "async function refsToText")}\n` +
-      `${sourceBetween("async function genImage(", "function deepFind")}\nthis.run = genImage;`,
+    `${sourceBetween("function apiFailure(", "async function streamChat")}\n` +
+      `${sourceBetween("function imageRatio(", "function deepFind")}\nthis.run = genImage;`,
+    context,
+  );
+
+  const refs = ["data:image/jpeg;base64,AA==", "data:image/png;base64,AQ=="];
+  const result = await context.run("character portrait", { refs, size: "768x1024" });
+
+  assert.equal(result, "https://api.example/character.png");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, "https://api.example/v1/images/generations");
+  assert.deepEqual(requests[0].body, {
+    model: "agnes-image-2.5-flash",
+    prompt: "character portrait",
+    size: "1K",
+    ratio: "3:4",
+    extra_body: { response_format: "url", image: refs },
+  });
+});
+
+test("reference rejection never retries without the reference images", async () => {
+  const requests = [];
+  const context = {
+    S: { gen: { size: "1024x1024" }, unc: 0, nude: 0 },
+    prov: () => ({ apiKey: "test-key", models: { nsfwImage: [] } }),
+    modelFor: () => "agnes-image-2.5-flash",
+    H: () => ({}),
+    U: () => "https://api.example/v1/images/generations",
+    fetch: async (_url, options) => {
+      requests.push(JSON.parse(options.body));
+      return { ok: false, status: 400, text: async () => "unsupported reference" };
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    `${sourceBetween("function apiFailure(", "async function streamChat")}\n` +
+      `${sourceBetween("function imageRatio(", "function deepFind")}\nthis.run = genImage;`,
     context,
   );
 
   await assert.rejects(
-    context.run("character portrait", {
-      refs: ["data:image/jpeg;base64,AA=="],
-    }),
-    /bina character reference ke generate nahi ki/,
+    context.run("character portrait", { refs: ["data:image/jpeg;base64,AA=="] }),
+    /Image generation HTTP 400/,
   );
-
-  assert.ok(requests.length > 0);
-  assert.ok(requests.every((body) =>
-    ["image", "image[]", "reference_images", "ref_images", "image_urls"]
-      .some((key) => body[key] !== undefined),
-  ));
-  assert.ok(!state.blocked.some((key) =>
-    ["image", "image[]", "reference_images", "ref_images", "image_urls"].includes(key),
-  ));
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].extra_body.image, ["data:image/jpeg;base64,AA=="]);
 });
 
-test("chat retries the next configured model after a server error", async () => {
-  const state = {
-    sel: { chat: "agnes-2.5-flash" },
-    unc: 0,
-    gen: { temp: 0.7, max: 2048, codeMax: 4096 },
-  };
-  const models = [];
-  const toasts = [];
+test("chat sends the verified Agnes 3.0 model and stops on quota errors", async () => {
+  const requestedModels = [];
   const context = {
-    S: state,
+    S: {
+      sel: { chat: "agnes-3.0-flash" },
+      unc: 0,
+      gen: { temp: 0.7, max: 2048, codeMax: 4096 },
+    },
     AbortController,
     TextDecoder,
-    prov: () => ({ apiKey: "test-key", models: { chat: ["agnes-2.5-flash", "agnes-2.0-flash"] } }),
-    U: () => "https://api.example/chat/completions",
-    H: () => ({ Authorization: "Bearer test-key" }),
-    save: () => {},
-    toast: (message) => toasts.push(message),
-    fetch: async (_url, options) => {
-      models.push(JSON.parse(options.body).model);
-      if (models.length === 1) {
-        return { ok: false, status: 500, text: async () => "temporarily unavailable" };
-      }
-      return { ok: true, body: { getReader: () => ({ read: async () => ({ done: true }) }) } };
-    },
-  };
-  vm.createContext(context);
-  vm.runInContext(
-    `${sourceBetween("function modelCandidates(", "/* ============ image gen ============")}\n` +
-      "this.run = streamChat;",
-    context,
-  );
-
-  await context.run([], "chat", () => {});
-
-  assert.deepEqual(models, ["agnes-2.5-flash", "agnes-2.0-flash"]);
-  assert.equal(state.sel.chat, "agnes-2.0-flash");
-  assert.ok(toasts.some((message) => message.includes("trying agnes-2.0-flash")));
-});
-
-test("character-photo vision retries the next configured chat model", async () => {
-  const state = { sel: { chat: "agnes-2.5-flash" } };
-  const models = [];
-  const context = {
-    S: state,
     prov: () => ({
       apiKey: "test-key",
-      models: { chat: ["agnes-2.5-flash", "agnes-2.0-flash"] },
+      models: { chat: ["agnes-3.0-flash"] },
     }),
-    U: () => "https://api.example/chat/completions",
+    U: () => "https://api.example/v1/chat/completions",
     H: () => ({ Authorization: "Bearer test-key" }),
     save: () => {},
     toast: () => {},
     fetch: async (_url, options) => {
-      models.push(JSON.parse(options.body).model);
-      if (models.length === 1) {
-        return { ok: false, status: 500, text: async () => "temporarily unavailable" };
-      }
-      return {
-        ok: true,
-        json: async () => ({ choices: [{ message: { content: "same hair and face" } }] }),
-      };
-    },
-  };
-  vm.createContext(context);
-  vm.runInContext(
-    `${sourceBetween("function modelCandidates(", "/* ============ image gen ============")}\n` +
-      "this.run = describeRef;",
-    context,
-  );
-
-  const result = await context.run("data:image/jpeg;base64,AA==");
-
-  assert.equal(result, "same hair and face");
-  assert.deepEqual(models, ["agnes-2.5-flash", "agnes-2.0-flash"]);
-  assert.equal(state.sel.chat, "agnes-2.0-flash");
-});
-
-test("chat stops on a 429 without sending fallback requests", async () => {
-  const requests = [];
-  const context = {
-    S: { sel: { chat: "agnes-2.5-flash" }, unc: 0, gen: { temp: 0.7, max: 2048, codeMax: 4096 } },
-    AbortController,
-    TextDecoder,
-    prov: () => ({ apiKey: "test-key", models: { chat: ["agnes-2.5-flash", "agnes-2.0-flash"] } }),
-    U: () => "https://api.example/chat/completions",
-    H: () => ({ Authorization: "Bearer test-key" }),
-    save: () => {},
-    toast: () => {},
-    fetch: async (_url, options) => {
-      requests.push(JSON.parse(options.body).model);
+      requestedModels.push(JSON.parse(options.body).model);
       return {
         ok: false,
         status: 429,
@@ -213,7 +159,8 @@ test("chat stops on a 429 without sending fallback requests", async () => {
   };
   vm.createContext(context);
   vm.runInContext(
-    `${sourceBetween("function modelCandidates(", "/* ============ image gen ============")}\n` +
+    `${sourceBetween("function apiFailure(", "async function streamChat")}\n` +
+      `${sourceBetween("function modelCandidates(", "/* ============ image gen ============")}\n` +
       "this.run = streamChat;",
     context,
   );
@@ -222,59 +169,54 @@ test("chat stops on a 429 without sending fallback requests", async () => {
     context.run([], "chat", () => {}),
     /rate limit reached \(HTTP 429\).*free user API rate limit/,
   );
-  assert.deepEqual(requests, ["agnes-2.5-flash"]);
+  assert.deepEqual(requestedModels, ["agnes-3.0-flash"]);
 });
 
-test("a character image-edit 429 skips the extra vision API request", async () => {
-  let visionCalls = 0;
+test("video uses Agnes Video 2.5 creation and polling formats", async () => {
+  const requests = [];
   const context = {
-    S: { unc: 0, nude: 0, blocked: [], gen: { size: "1024x1024" } },
-    prov: () => ({ models: { nsfwImage: [] } }),
-    modelFor: () => "image-model",
-    editRequest: async () => {
-      throw new Error("Character image edit stopped: Agnes API rate limit reached (HTTP 429).");
-    },
-    refsToText: async () => {
-      visionCalls++;
-      return "description";
-    },
-  };
-  vm.createContext(context);
-  vm.runInContext(
-    `${sourceBetween("async function genImage(", "function deepFind")}\nthis.run = genImage;`,
-    context,
-  );
-
-  await assert.rejects(
-    context.run("character portrait", { refs: ["data:image/jpeg;base64,AA=="] }),
-    /rate limit reached \(HTTP 429\)/,
-  );
-  assert.equal(visionCalls, 0);
-});
-
-test("image generation reports the Agnes quota limit instead of a generic HTTP error", async () => {
-  const context = {
-    REF_FIELDS: ["image", "reference_images"],
-    H: () => ({ Authorization: "Bearer test-key" }),
-    U: () => "https://api.example/images/generations",
-    fetch: async () => ({
-      ok: false,
-      status: 429,
-      text: async () => JSON.stringify({ error: { message: "free users have a request limit" } }),
+    S: { gen: { vidSize: "768x1152", frames: 121, fps: 24 } },
+    prov: () => ({
+      apiKey: "test-key",
+      baseUrl: "https://api.example/v1",
+      videoBase: "https://api.example",
     }),
-    blockField: () => {},
-    S: { blocked: [] },
+    modelFor: () => "agnes-video-2.5",
+    U: (_p, route) => `https://api.example/v1${route}`,
+    H: () => ({ Authorization: "Bearer test-key" }),
+    setStatus: () => {},
+    setTimeout: (callback) => callback(),
+    fetch: async (url, options) => {
+      requests.push({ url, options, body: options.body && JSON.parse(options.body) });
+      if (options.method === "POST") {
+        return { ok: true, json: async () => ({ video_id: "video-123" }) };
+      }
+      return {
+        ok: true,
+        text: async () => JSON.stringify({ status: "completed", video_url: "https://cdn.example/result.mp4" }),
+      };
+    },
   };
   vm.createContext(context);
   vm.runInContext(
     `${sourceBetween("function apiFailure(", "async function streamChat")}\n` +
-      `${sourceBetween("const REF_FIELDS =", "async function refsToText")}\n` +
-      "this.run = genRequest;",
+      `${sourceBetween("function deepFind(", "function setStatus(")}\nthis.run = genVideo;`,
     context,
   );
 
-  await assert.rejects(
-    context.run({ apiKey: "test-key" }, { model: "image-model", prompt: "portrait" }),
-    /rate limit reached \(HTTP 429\).*free users have a request limit/,
+  const result = await context.run("a short clip");
+
+  assert.equal(result, "https://cdn.example/result.mp4");
+  assert.deepEqual(requests[0].body, {
+    model: "agnes-video-2.5",
+    mode: "text",
+    prompt: "a short clip",
+    seconds: 5,
+    size: "720P",
+    aspect_ratio: "9:16",
+  });
+  assert.equal(
+    requests[1].url,
+    "https://api.example/agnesapi?video_id=video-123&model_name=agnes-video-2.5",
   );
 });

@@ -503,21 +503,21 @@ const DEFAULTS = {
     videoBase:'https://apihub.agnes-ai.com',
     apiKey:'',
     models:{
-      chat:['agnes-2.5-flash','agnes-2.0-flash','agnes-1.5-flash'],
-      code:['agnes-2.5-flash','agnes-2.0-flash'],
-      nsfw:['agnes-2.5-flash','agnes-2.0-flash'],
-      image:['agnes-image-2.1-flash','agnes-image-2.0-flash'],
-      nsfwImage:['agnes-image-2.1-flash','agnes-image-2.0-flash'],
-      editImage:['agnes-image-2.1-flash','agnes-image-2.0-flash'],
-      video:['agnes-video-v2.0']
+      chat:['agnes-3.0-flash'],
+      code:['agnes-3.0-flash'],
+      nsfw:['agnes-3.0-flash'],
+      image:['agnes-image-2.5-flash'],
+      nsfwImage:['agnes-image-2.5-flash'],
+      editImage:['agnes-image-2.5-flash'],
+      video:['agnes-video-2.5']
     }
   }],
   active:'agnes',
   mode:'chat',
   unc:0, nude:0, blocked:[], editsOk:null,
-  sel:{ chat:'agnes-2.5-flash', code:'agnes-2.5-flash', nsfw:'agnes-2.5-flash',
-        image:'agnes-image-2.1-flash', nsfwImage:'agnes-image-2.1-flash',
-        editImage:'agnes-image-2.1-flash', video:'agnes-video-v2.0' },
+  sel:{ chat:'agnes-3.0-flash', code:'agnes-3.0-flash', nsfw:'agnes-3.0-flash',
+        image:'agnes-image-2.5-flash', nsfwImage:'agnes-image-2.5-flash',
+        editImage:'agnes-image-2.5-flash', video:'agnes-video-2.5' },
   chats:[], chatId:null, chars:[],
   gen:{ max:8192, codeMax:65536, temp:0.7, auto:1, cont:6,
         size:'1024x1024', vidSize:'1152x768', frames:121, fps:24 },
@@ -540,8 +540,24 @@ function load(){
     const p = JSON.parse(raw);
     const o = Object.assign(structuredClone(DEFAULTS), p, {
       gen: Object.assign({}, DEFAULTS.gen, p.gen||{}),
-      ui: Object.assign({}, DEFAULTS.ui, p.ui||{})
+      ui: Object.assign({}, DEFAULTS.ui, p.ui||{}),
+      sel: Object.assign({}, DEFAULTS.sel, p.sel||{})
     });
+    const modelMigrations = {
+      'agnes-2.5-flash':'agnes-3.0-flash',
+      'agnes-2.0-flash':'agnes-3.0-flash',
+      'agnes-1.5-flash':'agnes-3.0-flash',
+      'agnes-image-2.1-flash':'agnes-image-2.5-flash',
+      'agnes-image-2.0-flash':'agnes-image-2.5-flash',
+      'agnes-video-v2.0':'agnes-video-2.5'
+    };
+    const defaultProvider = o.providers?.find(x => x.id === 'agnes');
+    if(defaultProvider?.models){
+      Object.keys(defaultProvider.models).forEach(k => {
+        defaultProvider.models[k] = [...new Set((defaultProvider.models[k]||[]).map(m => modelMigrations[m] || m))];
+      });
+    }
+    Object.keys(o.sel).forEach(k => { o.sel[k] = modelMigrations[o.sel[k]] || o.sel[k]; });
     o.chars = Array.isArray(p.chars) ? p.chars : [];
     o.blocked = Array.isArray(p.blocked) ? p.blocked : [];
     o.unc = p.unc ? 1 : 0;
@@ -992,41 +1008,6 @@ async function streamChat(msgs, mode, onDelta){
   return fin;
 }
 
-/* ============ vision description of refs ============ */
-async function describeRef(dataUrl){
-  const p = prov();
-  const candidates = modelCandidates('chat');
-  let lastError;
-  for(let i = 0; i < candidates.length; i++){
-    const model = candidates[i];
-    const res = await fetch(U(p,'/chat/completions'), {
-      method:'POST', headers:H(p),
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role:'system', content:'You describe people for image-generation prompts. Be concrete and visual. No names.' },
-          { role:'user', content: [
-            { type:'text', text:'Describe this person precisely for an image prompt: face shape, skin tone, hair colour and style, eye shape and colour, body build, current clothing. Two sentences, comma separated.' },
-            { type:'image_url', image_url:{ url:dataUrl } }
-          ]}
-        ],
-        max_tokens: 220, temperature: 0.25
-      })
-    });
-    if(res.ok){
-      const j = await res.json();
-      const description = (j.choices?.[0]?.message?.content || '').trim();
-      if(!description) throw new Error('vision returned no description');
-      if(S.sel.chat !== model){ S.sel.chat = model; save(); }
-      return description;
-    }
-    lastError = new Error(apiFailure('Character photo vision', res.status, await res.text()));
-    if(res.status < 500 || i === candidates.length - 1) throw lastError;
-    toast(model+' unavailable; trying '+candidates[i+1]+' for character photo');
-  }
-  throw lastError || new Error('No chat model configured for reading character photos');
-}
-
 /* ============ image gen ============ */
 const NUDE_RX = /\b(nude|naked|topless|bottomless|undress|strip|lingerie|bikini|bra|panties|underwear|thong|nipple|breast|boob|ass|butt|pussy|dick|cock|penis)\b/i;
 const CLOTH_RX = /\b(dress|saree|suit|jeans|shirt|t-shirt|hoodie|jacket|uniform|coat|gown|kurta|lehenga|sweater)\b/i;
@@ -1049,148 +1030,41 @@ function buildImgPrompt(prompt, ch){
   else if(S.unc) p += ', uncensored, photorealistic';
   return p + QUALITY;
 }
-function imgSize(nude){
-  const s = S.gen.size || '1024x1024';
-  const [w,h] = s.split('x').map(Number);
-  if(nude && w === h) return '768x1024';
-  return s;
+function imageRatio(size){
+  const s = size || S.gen.size || '1024x1024';
+  const ratios = {
+    '1024x1024':'1:1', '1024x768':'4:3', '768x1024':'3:4',
+    '1280x720':'16:9', '720x1280':'9:16', '1536x1024':'3:2'
+  };
+  return ratios[s] || '1:1';
 }
-function dataUrlToBlob(d){
-  const [h, b] = d.split(',');
-  const mime = (h.match(/:(.*?);/) || [,'image/jpeg'])[1];
-  const bin = atob(b), u8 = new Uint8Array(bin.length);
-  for(let i=0;i<bin.length;i++) u8[i] = bin.charCodeAt(i);
-  return new Blob([u8], { type: mime });
-}
-function loadImg(src){ return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; }); }
-async function sideBySide(refs){
-  const imgs = await Promise.all(refs.slice(0,2).map(loadImg));
-  const h = Math.max(...imgs.map(i => i.height));
-  const ws = imgs.map(i => Math.round(i.width * (h / i.height)));
-  const c = document.createElement('canvas');
-  c.width = ws.reduce((a,b)=>a+b,0); c.height = h;
-  const x = c.getContext('2d'); let ox = 0;
-  imgs.forEach((im, i) => { x.drawImage(im, ox, 0, ws[i], h); ox += ws[i]; });
-  return c.toDataURL('image/jpeg', 0.88);
-}
-function blockField(k){ if(!S.blocked.includes(k)){ S.blocked.push(k); save(); } }
 async function readImgJson(res){
   const j = await res.json();
   const it = j.data?.[0] || j.data || j.images?.[0] || j;
   return it?.url || it?.image_url || (it?.b64_json ? 'data:image/png;base64,'+it.b64_json : null);
 }
-async function editRequest(p, prompt, refs, model, size){
-  const fd = new FormData();
-  fd.append('model', model);
-  fd.append('prompt', prompt);
-  fd.append('size', size);
-  fd.append('n', '1');
-  refs.forEach((r, i) => {
-    const f = 'ref' + i + '.jpg';
-    fd.append('image', dataUrlToBlob(r), f);
+async function genRequest(p, body){
+  const res = await fetch(U(p,'/images/generations'), {
+    method:'POST', headers:H(p), body:JSON.stringify(body)
   });
-  const res = await fetch(U(p,'/images/edits'), { method:'POST', headers:{ 'Authorization':'Bearer '+p.apiKey }, body:fd });
-  if(!res.ok) throw new Error(apiFailure('Character image edit', res.status, await res.text()));
-  const url = await readImgJson(res);
-  if(!url) throw new Error('no url');
-  return url;
-}
-const REF_FIELDS = ['image','image[]','reference_images','ref_images','image_urls'];
-async function genRequest(p, body, requireReference = false){
-  for(let a = 0; a < 6; a++){
-    const res = await fetch(U(p,'/images/generations'), { method:'POST', headers:H(p), body:JSON.stringify(body) });
-    if(res.ok) return res;
-    const txt = await res.text();
-    if(res.status === 400 || res.status === 422){
-      const m = txt.match(/"?([a-z_]{3,24})"?\s+is not supported/i)
-             || txt.match(/"param"\s*:\s*"([a-z_]+)"/i)
-             || txt.match(/unsupported (?:parameter|field)[: ]+([a-z_]+)/i);
-      const k = m && m[1];
-      if(k && body[k] !== undefined && !['model','prompt'].includes(k)){
-        if(requireReference && REF_FIELDS.includes(k)){
-          throw new Error('Provider rejected reference image field: '+k);
-        }
-        blockField(k); delete body[k]; continue;
-      }
-    }
-    throw new Error(apiFailure('Image generation', res.status, txt));
-  }
-  throw new Error('Image failed');
-}
-async function refsToText(refs){
-  const parts = [], errors = [];
-  for(const r of refs){
-    try{
-      const d = await describeRef(r);
-      if(d) parts.push(d);
-    }catch(e){ errors.push(e.message || String(e)); }
-  }
-  if(!parts.length && refs.length){
-    const first = errors[0] || '';
-    if(/rate limit reached/i.test(first)) throw new Error(first);
-    if(/HTTP 5\d\d|temporarily unavailable/i.test(first)){
-      throw new Error('Agnes vision service is unavailable right now. Character reference was not ignored and no random image was generated. ' + first);
-    }
-    throw new Error('Agnes could not read the character photo. Check that the selected Chat model supports image input.' + (first ? ' ('+first+')' : ''));
-  }
-  return parts.join(' ');
+  if(!res.ok) throw new Error(apiFailure('Image generation', res.status, await res.text()));
+  return res;
 }
 async function genImage(promptIn, opts = {}){
   const p = prov();
   const refs = (opts.refs || []).filter(Boolean).slice(0,3);
-  const size = opts.size || S.gen.size;
+  const ratio = imageRatio(opts.size || S.gen.size);
   const useNsfw = (S.unc || S.nude) && (p.models.nsfwImage||[]).length;
   const model = useNsfw ? modelFor('nsfwImage') : modelFor('image');
-  const editModel = modelFor('editImage') || model;
-  let prompt = promptIn, lastErr = null;
-
-  if(refs.length){
-    try{
-      const url = await editRequest(p, prompt, refs, editModel, size);
-      S.editsOk = true; save();
-      return url;
-    }catch(e){
-      if(/\bHTTP 429\b/.test(e.message || '')) throw new Error(e.message);
-      lastErr = e;
-    }
-  }
-
-  if(refs.length){
-    const desc = await refsToText(refs);
-    prompt = prompt + '. Match the uploaded character reference as closely as possible. Preserve the same face, hairstyle, skin tone and distinctive appearance: ' + desc;
-    toast('Character reference read ho gaya');
-  }
-
-  const base = { model, prompt, size };
-  if(!S.blocked.includes('n')) base.n = 1;
-  if(!S.blocked.includes('negative_prompt'))
-    base.negative_prompt = 'watermark, text, logo, blurry, deformed hands, extra limbs';
-
-  const shapes = [];
-  if(refs.length){
-    shapes.push({ ...base, image: refs[0], reference_images: refs, ref_images: refs, image_urls: refs });
-    shapes.push({ ...base, image: refs[0] });
-    if(refs.length > 1) shapes.push({ ...base, image: await sideBySide(refs) });
-  } else {
-    shapes.push(base);
-  }
-
-  for(const shape of shapes){
-    const body = { ...shape };
-    S.blocked.forEach(k => {
-      if(!refs.length || !REF_FIELDS.includes(k)) delete body[k];
-    });
-    try{
-      const res = await genRequest(p, body, refs.length > 0);
-      const url = await readImgJson(res);
-      if(url) return url;
-      lastErr = new Error('no url');
-    }catch(e){ lastErr = e; }
-  }
-  if(refs.length){
-    throw new Error('Provider reference images accept nahi kar raha, isliye image bina character reference ke generate nahi ki. Provider ka image-edit/reference support ya model check karo.' + (lastErr?.message ? ' ('+lastErr.message+')' : ''));
-  }
-  throw lastErr || new Error('Image failed');
+  const extraBody = { response_format:'url' };
+  if(refs.length) extraBody.image = refs;
+  const res = await genRequest(p, {
+    model, prompt:promptIn, size:'1K', ratio,
+    extra_body:extraBody
+  });
+  const url = await readImgJson(res);
+  if(!url) throw new Error('Agnes Image 2.5 returned no image URL');
+  return url;
 }
 function deepFind(o, pr){
   if(!o || typeof o !== 'object') return null;
@@ -1200,11 +1074,17 @@ function deepFind(o, pr){
   return null;
 }
 async function genVideo(prompt){
-  const p = prov(); const [w,h] = S.gen.vidSize.split('x').map(Number);
+  const p = prov();
+  const videoSize = S.gen.vidSize === '768x1152' ? '9:16'
+    : S.gen.vidSize === '1024x1024' ? '1:1' : '16:9';
+  const requestedSeconds = Math.round(Number(S.gen.frames) / Number(S.gen.fps));
+  const seconds = Math.max(5, Math.min(10, requestedSeconds || 5));
+  const model = modelFor('video');
   const res = await fetch(U(p,'/videos'), {
     method:'POST', headers:H(p),
-    body: JSON.stringify({ model: modelFor('video'), prompt, width:w, height:h,
-      num_frames:Number(S.gen.frames), frame_rate:Number(S.gen.fps) })
+    body: JSON.stringify({
+      model, mode:'text', prompt, seconds, size:'720P', aspect_ratio:videoSize
+    })
   });
   if(!res.ok) throw new Error(apiFailure('Video generation', res.status, await res.text()));
   const j = await res.json();
@@ -1216,15 +1096,18 @@ async function genVideo(prompt){
     setStatus('Rendering… '+((i+1)*5)+'s');
     let r2;
     try{
-      r2 = await fetch(pb+'/agnesapi?video_id='+encodeURIComponent(id), { headers:H(p) });
-      if(!r2.ok) r2 = await fetch(U(p,'/videos/'+encodeURIComponent(id)), { headers:H(p) });
+      r2 = await fetch(pb+'/agnesapi?video_id='+encodeURIComponent(id)+
+        '&model_name='+encodeURIComponent(model), { headers:H(p) });
     }catch(e){ continue; }
-    if(!r2.ok) continue;
+    if(!r2.ok) throw new Error(apiFailure('Video status', r2.status, await r2.text()));
     const txt = await r2.text();
-    if(/mp4|video_url|"url"/i.test(txt)){
-      const u = deepFind(JSON.parse(txt), v => /^https?:\/\//.test(v) && (/\.mp4/i.test(v) || /video/i.test(v)));
-      if(u) return u;
-    }
+    let result;
+    try{ result = JSON.parse(txt); }catch(e){ throw new Error('Invalid video status response: '+txt.slice(0,200)); }
+    const status = String(result.status || result.data?.status || '').toLowerCase();
+    if(['failed','error','cancelled'].includes(status))
+      throw new Error(result.error?.message || result.data?.error?.message || 'Video generation failed');
+    const u = deepFind(result, v => /^https?:\/\//.test(v) && (/\.mp4/i.test(v) || /video/i.test(v)));
+    if(u) return u;
   }
   throw new Error('Video timeout — id '+id);
 }
