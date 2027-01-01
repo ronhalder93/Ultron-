@@ -1,10 +1,15 @@
 package com.ultron.assistant
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -12,24 +17,135 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class MainActivity : Activity() {
+    companion object {
+        private const val FILE_CHOOSER_REQUEST = 41
+        private const val SPEECH_REQUEST = 42
+    }
+
     private lateinit var web: WebView
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+    private var popupDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         web = WebView(this)
-        web.settings.javaScriptEnabled = true
-        web.settings.domStorageEnabled = true
-        web.settings.allowFileAccess = true
-        web.settings.javaScriptCanOpenWindowsAutomatically = false
-        web.webViewClient = WebViewClient()
-        web.webChromeClient = WebChromeClient()
+        configureWebView(web, true)
         web.addJavascriptInterface(AppBridge(), "AndroidBridge")
-        web.setBackgroundColor(android.graphics.Color.rgb(9, 7, 19))
         setContentView(web)
         web.loadUrl("file:///android_asset/index.html")
     }
 
+    private fun configureWebView(view: WebView, allowPopups: Boolean) {
+        view.settings.javaScriptEnabled = true
+        view.settings.domStorageEnabled = true
+        view.settings.allowFileAccess = true
+        view.settings.allowContentAccess = true
+        view.settings.javaScriptCanOpenWindowsAutomatically = allowPopups
+        view.settings.setSupportMultipleWindows(allowPopups)
+        view.settings.mediaPlaybackRequiresUserGesture = true
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: android.webkit.WebResourceRequest
+            ): Boolean = handleNavigation(request.url)
+
+            @Suppress("DEPRECATION")
+            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
+                handleNavigation(Uri.parse(url))
+        }
+        view.webChromeClient = AppChromeClient()
+        view.setBackgroundColor(android.graphics.Color.rgb(247, 249, 253))
+    }
+
+    private fun handleNavigation(uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase()
+        if (scheme == "file" && uri.toString().startsWith("file:///android_asset/")) {
+            return false
+        }
+        if (scheme == "about" && uri.toString() == "about:blank") return false
+        if (scheme == "https") {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, uri))
+            } catch (_: ActivityNotFoundException) {
+                // No browser is installed to open this link.
+            }
+        }
+        return true
+    }
+
+    private inner class AppChromeClient : WebChromeClient() {
+        override fun onShowFileChooser(
+            view: WebView,
+            callback: ValueCallback<Array<Uri>>,
+            params: FileChooserParams
+        ): Boolean {
+            fileChooserCallback?.onReceiveValue(null)
+            fileChooserCallback = callback
+            return try {
+                val intent = params.createIntent()
+                intent.addCategory(Intent.CATEGORY_OPENABLE)
+                startActivityForResult(intent, FILE_CHOOSER_REQUEST)
+                true
+            } catch (_: ActivityNotFoundException) {
+                fileChooserCallback = null
+                callback.onReceiveValue(null)
+                false
+            }
+        }
+
+        override fun onCreateWindow(
+            view: WebView,
+            isDialog: Boolean,
+            isUserGesture: Boolean,
+            resultMsg: android.os.Message
+        ): Boolean {
+            if (view !== web || !isUserGesture) return false
+            val popup = WebView(this@MainActivity)
+            configureWebView(popup, false)
+            popupDialog = AlertDialog.Builder(this@MainActivity)
+                .setView(popup)
+                .setPositiveButton("Close", null)
+                .create()
+                .also { dialog ->
+                    dialog.setOnDismissListener {
+                        popup.destroy()
+                        popupDialog = null
+                    }
+                    dialog.show()
+                    dialog.window?.setLayout(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                }
+            val transport = resultMsg.obj as WebView.WebViewTransport
+            transport.webView = popup
+            resultMsg.sendToTarget()
+            return true
+        }
+    }
+
     inner class AppBridge {
+        @JavascriptInterface
+        fun startVoiceRecognition() {
+            runOnUiThread {
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                    )
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                    .putExtra(RecognizerIntent.EXTRA_PROMPT, "Agnes ke liye boliye")
+                try {
+                    startActivityForResult(intent, SPEECH_REQUEST)
+                } catch (_: ActivityNotFoundException) {
+                    web.evaluateJavascript(
+                        "window.onNativeSpeechError && window.onNativeSpeechError('Voice recognition is unavailable')",
+                        null
+                    )
+                }
+            }
+        }
+
         @JavascriptInterface
         fun getApps(): String {
             val result = JSONArray()
@@ -61,12 +177,38 @@ class MainActivity : Activity() {
     }
 
     @Deprecated("Deprecated in Android")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == FILE_CHOOSER_REQUEST) {
+            val results = if (resultCode == RESULT_OK && data != null) {
+                val clip = data.clipData
+                when {
+                    clip != null -> Array(clip.itemCount) { index -> clip.getItemAt(index).uri }
+                    data.data != null -> arrayOf(data.data!!)
+                    else -> null
+                }
+            } else null
+            fileChooserCallback?.onReceiveValue(results)
+            fileChooserCallback = null
+        } else if (requestCode == SPEECH_REQUEST && resultCode == RESULT_OK) {
+            val spokenText =
+                data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!spokenText.isNullOrBlank()) {
+                val quoted = JSONObject.quote(spokenText)
+                web.evaluateJavascript("window.onNativeSpeechResult($quoted)", null)
+            }
+        }
+    }
+
+    @Deprecated("Deprecated in Android")
     override fun onBackPressed() {
-        if (::web.isInitialized) web.evaluateJavascript("show('home')", null)
+        if (popupDialog?.isShowing == true) popupDialog?.dismiss()
+        else if (::web.isInitialized) web.evaluateJavascript("go('home')", null)
         else super.onBackPressed()
     }
 
     override fun onDestroy() {
+        fileChooserCallback?.onReceiveValue(null)
         if (::web.isInitialized) web.destroy()
         super.onDestroy()
     }

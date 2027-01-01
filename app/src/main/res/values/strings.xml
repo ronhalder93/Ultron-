@@ -1,4 +1,4 @@
 <resources>
-    <string name="app_name">ULTRON</string>
+    <string name="app_name">Agnes</string>
     <string name="accessibility_description">Detects app changes after you explicitly enable this service. It does not read screen content or perform hidden actions.</string>
 </resources>
