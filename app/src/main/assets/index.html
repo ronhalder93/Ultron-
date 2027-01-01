@@ -129,6 +129,13 @@ pre code{display:block;padding:11px 12px;overflow-x:auto;font:12.7px/1.6 ui-mono
 .mini{font-size:11px;font-weight:600;border:1px solid #26313f;border-radius:7px;padding:3px 8px;color:#9fb0c6;background:#1a2331}
 img.gen{max-width:100%;border-radius:16px;border:1px solid var(--line);display:block;margin:4px 0;box-shadow:var(--glow)}
 video.gen{max-width:100%;border-radius:16px;display:block;margin:4px 0;background:#000}
+.image-preview{position:fixed;inset:0;z-index:70;background:rgba(4,8,16,.96);display:none;flex-direction:column;
+  align-items:center;justify-content:center;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom)}
+.image-preview.on{display:flex}
+.image-preview img{max-width:100%;max-height:calc(100% - 76px);object-fit:contain;border-radius:12px}
+.preview-tools{position:absolute;top:calc(10px + env(safe-area-inset-top));right:12px;display:flex;gap:8px}
+.preview-tools button{border:1px solid rgba(255,255,255,.25);border-radius:999px;background:#18202dcc;color:white;
+  font-size:14px;font-weight:650;padding:10px 16px}
 .att{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .atchip{font-size:11px;border:1px solid var(--line);background:#f4f7fc;border-radius:8px;padding:4px 8px;color:#5b6474;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
@@ -467,6 +474,13 @@ nav.off{display:none}
 </nav>
 
 <div id="scrim"></div>
+<div id="imagePreview" class="image-preview" role="dialog" aria-modal="true" aria-label="Image preview">
+  <img id="previewImage" alt="Generated image preview"/>
+  <div class="preview-tools">
+    <button id="previewSave">⬇ Save</button>
+    <button id="previewClose">✕ Close</button>
+  </div>
+</div>
 <aside id="drawer">
   <div class="dnav">
     <div class="drow on" data-screen="home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 01-1 1h-5v-6h-4v6H5a1 1 0 01-1-1z"/></svg>Home</div>
@@ -723,6 +737,32 @@ function dl(data, name){
   document.body.appendChild(a); a.click(); a.remove();
   if(typeof data !== 'string') setTimeout(()=>URL.revokeObjectURL(url), 4000);
 }
+function saveMedia(url, name){
+  if(window.AndroidBridge?.downloadFile && /^https?:\/\//i.test(url)){
+    try{
+      const id = window.AndroidBridge.downloadFile(url, name);
+      if(!id) throw new Error('Download could not be started');
+      toast('Download started — check Downloads');
+    }catch(e){ toast('Download failed: '+(e.message || 'try again')); }
+    return;
+  }
+  dl(url, name);
+}
+let previewUrl = '', previewName = 'friday-image.png';
+function openImagePreview(url, name = 'friday-image.png'){
+  previewUrl = url; previewName = name;
+  $('#previewImage').src = url;
+  $('#imagePreview').classList.add('on');
+}
+function closeImagePreview(){
+  $('#imagePreview').classList.remove('on');
+  $('#previewImage').removeAttribute('src');
+  previewUrl = '';
+}
+$('#previewSave').onclick = () => { if(previewUrl) saveMedia(previewUrl, previewName); };
+$('#previewClose').onclick = closeImagePreview;
+$('#imagePreview').onclick = e => { if(e.target.id === 'imagePreview') closeImagePreview(); };
+document.addEventListener('keydown', e => { if(e.key === 'Escape') closeImagePreview(); });
 
 /* ================= attachments ================= */
 function addFiles(list){
@@ -818,7 +858,14 @@ function msgNode(m, i, chat){
   const bub = document.createElement('div'); bub.className = 'bub';
   const bin = document.createElement('div'); bin.className = 'bin';
   if(isU) bin.innerHTML = blockMd(m.content||'');
-  else if(m.kind === 'image') bin.innerHTML = m.media ? '<img class="gen" src="'+m.media+'" alt=""/>' : '<i style="color:#8b93a3">Image…</i>';
+  else if(m.kind === 'image'){
+    if(m.media){
+      const image = document.createElement('img');
+      image.className = 'gen'; image.src = m.media; image.alt = 'Generated image';
+      image.onclick = () => openImagePreview(m.media, 'friday-image.png');
+      bin.appendChild(image);
+    } else bin.innerHTML = '<i style="color:#8b93a3">Image…</i>';
+  }
   else if(m.kind === 'video') bin.innerHTML = m.media ? '<video class="gen" src="'+m.media+'" controls playsinline></video>' : '<i style="color:#8b93a3">Video…</i>';
   else bin.innerHTML = '<div class="md">'+renderMD(m.content||'', chat.id+'_'+i)+'</div>';
   if(m.files?.length){
@@ -838,7 +885,7 @@ function msgNode(m, i, chat){
   }
   if(m.media){
     const db = document.createElement('button'); db.className = 'tb'; db.textContent = '⬇ Save';
-    db.onclick = () => dl(m.media, m.kind === 'video' ? 'agnes-video.mp4' : 'agnes-image.png');
+    db.onclick = () => saveMedia(m.media, m.kind === 'video' ? 'friday-video.mp4' : 'friday-image.png');
     tl.appendChild(db);
   }
   if(!isU && !m.kind){
@@ -1018,17 +1065,54 @@ const QUALITY = ', ultra detailed, sharp focus, natural skin texture, cinematic 
 function isNude(prompt){
   if(S.nude) return true;
   if(!S.unc) return false;
-  return NUDE_RX.test(prompt) || !CLOTH_RX.test(prompt);
+  return NUDE_RX.test(prompt);
 }
 function buildImgPrompt(prompt, ch){
   const nude = isNude(prompt);
   let p = '';
   if(nude) p += NUDE_HEAD;
   p += prompt.trim();
-  if(ch) p += `, of ${ch.name} (${ch.look || ch.tag || 'character'}), same face as reference`;
+  if(ch) p += `, depict ${ch.name} (${ch.look || ch.tag || 'character'}), preserve the identity from the reference but follow the newly requested pose, outfit, framing and scene; do not recreate the reference photo`;
   if(nude) p += NUDE_TAIL;
   else if(S.unc) p += ', uncensored, photorealistic';
   return p + QUALITY;
+}
+function hasOtherNamedSubject(prompt, ch){
+  if(!ch?.name) return false;
+  const text = String(prompt || '');
+  if(text.toLocaleLowerCase().includes(ch.name.toLocaleLowerCase())) return false;
+  const namedPair = /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)\s+(?=ki\b|ka\b|ke\b|['’]s\b|image\b|img\b|photo\b|picture\b|portrait\b)/g;
+  const namedPossessive = /\b([A-Z][a-z]+)\s+(?=ki\b|ka\b|ke\b|['’]s\b)/g;
+  return [...text.matchAll(namedPair), ...text.matchAll(namedPossessive)].length > 0;
+}
+async function imagePromptFromChat(prompt, chat, ch, hasRefs, mode){
+  const p = prov();
+  const system = `You convert the user's image request into one precise English prompt for an image-generation model. Return only the prompt, no explanation or refusal. Preserve every explicitly named person, place, and requested action; never replace a named person with a generic lookalike. Do not invent a different subject or use roleplay characters from chat history unless the current image request asks for them. If character reference images are supplied, they define identity/face only: follow the user's requested new pose, clothing, camera framing, expression, and setting instead of copying the reference composition. ${hasRefs && ch ? `The referenced character is ${ch.name}${ch.look ? ': '+ch.look : ''}.` : ''} Make the requested subject and pose explicit.`;
+  const contextMessages = (chat?.messages || [])
+    .filter(m => !m.kind && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+    .slice(-6)
+    .filter(m => !(m.role === 'user' && m.content.trim() === String(prompt).trim()))
+    .map(m => ({ role:m.role, content:m.content }));
+  const res = await fetch(U(p,'/chat/completions'), {
+    method:'POST', headers:H(p),
+    body:JSON.stringify({
+      model:modelFor('chat'),
+      messages:[
+        { role:'system', content:system },
+        ...contextMessages,
+        { role:'user', content:`Image request (${mode}): ${prompt}` }
+      ],
+      temperature:0.2,
+      max_tokens:300
+    })
+  });
+  if(!res.ok) throw new Error(apiFailure('Image prompt', res.status, await res.text()));
+  const result = await res.json();
+  const content = result.choices?.[0]?.message?.content;
+  const refined = (Array.isArray(content) ? content.map(x => x.text || '').join(' ') : content || '')
+    .replace(/^```(?:\w+)?\s*|\s*```$/g, '').trim();
+  if(!refined) throw new Error('Chat model returned an empty image prompt');
+  return refined;
 }
 function imageRatio(size){
   const s = size || S.gen.size || '1024x1024';
@@ -1118,10 +1202,16 @@ async function genVideo(prompt){
 function setStatus(t){ const e = $('#status'); e.textContent = t||''; e.style.display = t ? 'block' : 'none'; }
 
 /* ================= intent ================= */
-const IMG_NOUN = /\b(img|image|photo|pic|picture|poster|wallpaper|art|artwork|tasveer|chitra|nude|naked|selfie|pose|render|drawing)\b/i;
-const IMG_VERB = /\b(banao|bana|banado|banade|bana do|bana de|kheech|kheencho|generate|make|create|draw|render|click|do|de)\b/i;
+const IMG_TARGET = /\b(img|image|photo|pic|picture|poster|wallpaper|art|artwork|tasveer|chitra|selfie|render|drawing)\b/i;
+const IMG_VERB = /\b(banao|bana|banado|banade|bana\s+do|bana\s+de|ban\s+do|ban\s+de|kheech|kheencho|generate|make|create|draw|render|click|do|de)\b/i;
 const RX_VID = /\b(video|clip|reel|animation|animate|motion|gif)\b/i;
-const wantsImg = t => IMG_NOUN.test(t) || (IMG_VERB.test(t) && /\b(img|image|photo|pic|nude|selfie|pose|tasveer)\b/i.test(t));
+const IMAGE_ACTION = new RegExp(
+  `(?:${IMG_VERB.source}[\\s\\S]{0,80}${IMG_TARGET.source}|${IMG_TARGET.source}[\\s\\S]{0,80}${IMG_VERB.source})`,
+  'i'
+);
+const asksImageCapability = /\b(?:sakta|sakti|sakte|can\s+you|can\s+i|able\s+to)\b/i;
+const wantsImg = t => !asksImageCapability.test(t) &&
+  (IMAGE_ACTION.test(t) || (/\bpose\b/i.test(t) && IMG_TARGET.test(t)));
 
 function routeMode(text, mode){
   if(mode === 'image' || mode === 'video' || mode === 'code' || mode === 'pose') return mode;
@@ -1166,7 +1256,6 @@ function setSend(on){
 }
 async function chatRun(chat, mode){
   busy = true; setSend(true);
-  const userText = [...chat.messages].reverse().find(m => m.role === 'user')?.content || '';
   const node = { role:'assistant', content:'', ts:Date.now() };
   chat.messages.push(node); drawChat();
   const box = $('#s-chat');
@@ -1186,10 +1275,6 @@ async function chatRun(chat, mode){
       ], mode, d => { out += d; q(); });
     }
     node.content = out.trim(); paint(); save();
-    if(wantsImg(userText) && /text.?based|text only|sirf text|nahi bana|can'?t (generate|make|create|draw)|cannot (generate|make|create|draw)|image nahi/i.test(out)){
-      toast('Image bana raha hoon…');
-      await mediaRun(chat, userText, 'image');
-    }
   }catch(e){
     node.content = out + '\n\n> ⚠️ ' + e.message; paint(); save(); toast(e.message.slice(0,80));
   }finally{ busy = false; setSend(false); ctrl = null; setStatus(''); }
@@ -1207,6 +1292,8 @@ async function quickCaption(chat, prompt){
 async function mediaRun(chat, prompt, mode){
   if(!prompt) return toast('Prompt likho');
   const ch = charOf(chat);
+  const useCharacter = !!ch && (mode === 'pose' || !hasOtherNamedSubject(prompt, ch));
+  const imageCharacter = useCharacter ? ch : null;
   let refs = [], p2 = '', nude = false, size = S.gen.size;
 
   if(mode === 'pose'){
@@ -1222,17 +1309,22 @@ async function mediaRun(chat, prompt, mode){
     p2 += QUALITY;
   } else {
     nude = isNude(prompt);
-    if(ch) refs = (ch.refs?.length ? ch.refs : [ch.avatar]).filter(Boolean).slice(0,3);
-    p2 = buildImgPrompt(prompt, ch);
+    if(useCharacter) refs = (ch.refs?.length ? ch.refs : [ch.avatar]).filter(Boolean).slice(0,3);
+    p2 = prompt;
     size = imgSize(nude);
   }
 
   busy = true; setSend(true);
   const node = { role:'assistant', kind:'image', media:null, content:prompt, ts:Date.now() };
   chat.messages.push(node); drawChat();
-  setStatus(mode === 'pose' ? 'Pose ban rahi hai…' : 'Generating image…');
+  setStatus('Chat model image prompt bana raha hai…');
   try{
-    node.media = await genImage(p2, { refs, size, nude });
+    const refinedPrompt = await imagePromptFromChat(p2, chat, imageCharacter, refs.length > 0, mode);
+    const finalPrompt = mode === 'pose'
+      ? (nude ? NUDE_HEAD : '') + refinedPrompt + (nude ? NUDE_TAIL : '') + QUALITY
+      : buildImgPrompt(refinedPrompt, imageCharacter);
+    setStatus(mode === 'pose' ? 'Pose ban rahi hai…' : 'Generating image…');
+    node.media = await genImage(finalPrompt, { refs, size, nude });
     save(); drawChat(); drawGrid();
     const cap = await quickCaption(chat, prompt);
     if(cap){ chat.messages.push({ role:'assistant', content:cap, ts:Date.now() }); save(); drawChat(); }
@@ -1361,7 +1453,7 @@ function drawGrid(){
   imgs.reverse().forEach(m => {
     const t = document.createElement('div'); t.className = 'tile';
     const im = document.createElement('img'); im.src = m.media; im.loading = 'lazy';
-    im.onclick = () => window.open(m.media, '_blank');
+    im.onclick = () => openImagePreview(m.media, 'friday-image.png');
     t.appendChild(im); g.appendChild(t);
   });
 }

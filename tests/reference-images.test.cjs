@@ -144,6 +144,8 @@ test("image mode reaches the Agnes generator with the configured size", async ()
     charOf: () => null,
     isNude: () => false,
     buildImgPrompt: (prompt) => prompt,
+    hasOtherNamedSubject: () => false,
+    imagePromptFromChat: async (prompt) => prompt,
     genImage: async (prompt, options) => {
       imageCall = { prompt, options };
       return "https://api.example/generated.png";
@@ -169,6 +171,123 @@ test("image mode reaches the Agnes generator with the configured size", async ()
   assert.equal(imageCall.options.size, "1024x1024");
   assert.equal(chat.messages[0].kind, "image");
   assert.equal(chat.messages[0].media, "https://api.example/generated.png");
+});
+
+test("chat image requests are routed to generation, not capability replies", () => {
+  const context = { S: { unc: 0 } };
+  vm.createContext(context);
+  vm.runInContext(
+    `${sourceBetween("const IMG_TARGET =", "/* ================= send")}\nthis.run = routeMode;`,
+    context,
+  );
+
+  assert.equal(context.run("Indian girl picture banao", "chat"), "image");
+  assert.equal(context.run("Madhuri ki img bana", "chat"), "image");
+  assert.equal(context.run("Selfie do", "chat"), "image");
+  assert.equal(context.run("Doggy style pose img", "chat"), "image");
+  assert.equal(context.run("IMG bana sakta hai?", "chat"), "chat");
+  assert.equal(context.run("Madhuri Dixit ko janta hai?", "chat"), "chat");
+});
+
+test("named external subjects do not inherit the roleplay character reference", () => {
+  const context = {};
+  vm.createContext(context);
+  vm.runInContext(
+    `${sourceBetween("function hasOtherNamedSubject(", "async function imagePromptFromChat")}\nthis.run = hasOtherNamedSubject;`,
+    context,
+  );
+
+  assert.equal(context.run("Madhuri Dixit ki img bana", { name: "Wanda" }), true);
+  assert.equal(context.run("Madhuri ki photo", { name: "Wanda" }), true);
+  assert.equal(context.run("Wanda ki nayi pose banao", { name: "Wanda" }), false);
+});
+
+test("uncensored mode does not silently turn ordinary image prompts nude", () => {
+  const context = { S: { unc: 1, nude: 0 } };
+  vm.createContext(context);
+  vm.runInContext(
+    `${sourceBetween("const NUDE_RX =", "function imageRatio(")}\nthis.run = isNude;`,
+    context,
+  );
+
+  assert.equal(context.run("Indian girl picture"), false);
+  assert.equal(context.run("nude portrait"), true);
+  context.S.nude = 1;
+  assert.equal(context.run("Indian girl picture"), true);
+});
+
+test("chat model refines image prompts without dropping named subjects or new poses", async () => {
+  const requests = [];
+  const context = {
+    prov: () => ({ apiKey: "test-key" }),
+    modelFor: () => "agnes-3.0-flash",
+    U: () => "https://api.example/v1/chat/completions",
+    H: () => ({ Authorization: "Bearer test-key" }),
+    fetch: async (_url, options) => {
+      requests.push(JSON.parse(options.body));
+      return {
+        ok: true,
+        json: async () => ({ choices: [{ message: { content: "Madhuri Dixit in a bright red saree, smiling in a garden." } }] }),
+      };
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    `${sourceBetween("async function imagePromptFromChat(", "function imageRatio(")}\nthis.run = imagePromptFromChat;`,
+    context,
+  );
+
+  const prompt = await context.run("Madhuri Dixit ki red saree me garden photo banao", {
+    messages: [{ role: "user", content: "Madhuri Dixit ki red saree me garden photo banao" }],
+  }, null, false, "image");
+  await context.run("Wanda ko beach par nayi pose me banao", {
+    messages: [{ role: "user", content: "Wanda ko beach par nayi pose me banao" }],
+  }, { name: "Wanda", look: "short dark hair" }, true, "image");
+
+  assert.equal(requests[0].model, "agnes-3.0-flash");
+  assert.match(requests[0].messages[0].content, /never replace a named person with a generic lookalike/i);
+  assert.match(requests[0].messages.at(-1).content, /Madhuri Dixit/);
+  assert.equal(prompt, "Madhuri Dixit in a bright red saree, smiling in a garden.");
+  assert.match(requests[1].messages[0].content, /define identity\/face only/i);
+  assert.match(requests[1].messages[0].content, /referenced character is Wanda: short dark hair/i);
+  assert.match(requests[1].messages.at(-1).content, /nayi pose/);
+});
+
+test("image preview opens in-app and Save delegates to Android Downloads", () => {
+  const elements = {
+    previewImage: { src: "", removeAttribute(name) { if (name === "src") this.src = ""; } },
+    imagePreview: {
+      classList: {
+        values: new Set(),
+        add(value) { this.values.add(value); },
+        remove(value) { this.values.delete(value); },
+      },
+    },
+    previewSave: { onclick: null },
+    previewClose: { onclick: null },
+  };
+  const downloads = [];
+  const context = {
+    window: { AndroidBridge: { downloadFile: (...args) => { downloads.push(args); return "123"; } } },
+    document: { addEventListener() {} },
+    $: (id) => elements[id.replace("#", "")],
+    toast() {},
+    dl() { throw new Error("Native download should handle this URL"); },
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    `${sourceBetween("function saveMedia(", "/* ================= attachments")}\nthis.open = openImagePreview; this.close = closeImagePreview;`,
+    context,
+  );
+
+  context.open("https://images.example/generated.png", "friday-image.png");
+  assert.equal(elements.previewImage.src, "https://images.example/generated.png");
+  assert.equal(elements.imagePreview.classList.values.has("on"), true);
+  elements.previewSave.onclick();
+  assert.deepEqual(downloads, [["https://images.example/generated.png", "friday-image.png"]]);
+  context.close();
+  assert.equal(elements.imagePreview.classList.values.has("on"), false);
+  assert.equal(elements.previewImage.src, "");
 });
 
 test("chat sends the verified Agnes 3.0 model and stops on quota errors", async () => {

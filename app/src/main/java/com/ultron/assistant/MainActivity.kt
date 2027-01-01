@@ -2,11 +2,13 @@ package com.ultron.assistant
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Environment
 import android.speech.RecognizerIntent
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -173,6 +175,25 @@ class MainActivity : Activity() {
                 startActivity(launch)
                 true
             } catch (_: Exception) { false }
+        }
+
+        @JavascriptInterface
+        fun downloadFile(url: String, fileName: String): String {
+            val uri = Uri.parse(url)
+            require(uri.scheme == "https" || uri.scheme == "http") { "Only web URLs can be downloaded" }
+            val safeName = fileName.substringAfterLast('/').substringAfterLast('\\')
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .take(120)
+                .ifBlank { "friday-download" }
+            val request = DownloadManager.Request(uri)
+                .setTitle(safeName)
+                .setDescription("Saving to Downloads")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setAllowedOverMetered(true)
+                .setAllowedOverRoaming(false)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName)
+            val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+            return manager.enqueue(request).toString()
         }
     }
 
