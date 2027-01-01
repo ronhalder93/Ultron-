@@ -315,12 +315,12 @@ nav.off{display:none}
   <section class="scr" id="s-chars">
     <div class="ghead">Roleplay characters</div>
     <div class="cgrid" id="charGrid"></div>
-    <button class="btn full pri" id="newChar" style="margin-top:12px">＋ New character</button>
+    <div class="row" style="margin-top:12px"><button class="btn pri" id="newChar" style="flex:1">＋ New character</button><button class="btn" id="seedGirls" style="flex:1">🌍 Add 12 countries</button></div><button class="btn full" id="newGroup" style="margin-top:8px">👭 Create group chat</button>
     <p class="note">Character banao, uski ref images daalo, uske roop me chat karo. Character chat me 📸 Pose se apni photo ke sath uski pose image bana sakte ho.</p>
   </section>
 
   <section class="scr" id="s-char">
-    <label class="fl">Name</label><input class="inp" id="cName" placeholder="Aria"/>
+    <label class="fl">Name</label><input class="inp" id="cName" placeholder="Aria"/><label class="fl">Country</label><input class="inp" id="cCountry" placeholder="India"/>
     <label class="fl">Tagline</label><input class="inp" id="cTag" placeholder="shy neighbour, 24"/>
     <label class="fl">Look / appearance</label>
     <textarea class="inp" id="cLook" rows="3" placeholder="hair, eyes, body, usual outfit…"></textarea>
@@ -328,8 +328,9 @@ nav.off{display:none}
     <textarea class="inp" id="cPers" rows="4" placeholder="kaise bolti hai, mood, relation, kya pasand hai…"></textarea>
     <label class="fl">Greeting</label>
     <textarea class="inp" id="cGreet" rows="2" placeholder="Hi… aa gaye tum?"></textarea>
-    <label class="fl">Avatar</label>
-    <div class="row"><button class="btn" id="cAva" style="flex:1">Upload avatar</button><button class="btn dan" id="cAvaClear">Clear</button></div>
+    <label class="fl">Profile image</label>
+    <div class="row"><button class="btn pri" id="cFastAva" style="flex:1">⚡ Fast profile IMG</button><button class="btn" id="cAva" style="flex:1">Upload / ref IMG</button><button class="btn dan" id="cAvaClear">Clear</button></div>
+    <p class="note">Fast IMG Agnes se profile portrait banata hai. Upload / ref IMG tumhari supplied face reference set karta hai.</p>
     <label class="fl">Reference images (max 4)</label>
     <div class="refs" id="cRefs"></div>
     <button class="btn full" id="cRefAdd" style="margin-top:8px">＋ Add reference image</button>
@@ -829,32 +830,41 @@ $('#input').addEventListener('paste', e => { if(e.clipboardData?.files?.length) 
 /* ================= chat data ================= */
 function activeChat(){
   let c = S.chats.find(x => x.id === S.chatId);
-  if(!c){ c = { id:uid(), title:'New chat', mode:S.mode, messages:[] }; S.chats.unshift(c); S.chatId = c.id; }
+  if(!c){ c = { id:uid(), title:'New chat', mode:S.mode, chatType:'main', messages:[] }; S.chats.unshift(c); S.chatId = c.id; }
+  if(!c.chatType) c.chatType = c.groupIds?.length ? 'group' : c.charId ? 'character' : 'main';
   return c;
 }
 function drawDrawer(){
   const l = $('#dList'); l.innerHTML = '';
-  S.chats.forEach(c => {
-    const d = document.createElement('div');
-    d.className = 'ditem' + (c.id === S.chatId ? ' on' : '');
-    const ch = charOf(c);
-    d.innerHTML = '<span>'+(ch?'🎭 ':'')+esc(c.title)+'</span><b>✕</b>';
-    d.onclick = e => {
-      if(e.target.tagName === 'B'){
-        S.chats = S.chats.filter(x => x.id !== c.id);
-        if(S.chatId === c.id) S.chatId = null;
-        save(); drawDrawer(); if(screen === 'chat') drawChat(); return;
-      }
-      S.chatId = c.id; save(); drawDrawer(); go('chat'); closeDrawer();
-    };
-    l.appendChild(d);
+  const typeOf = c => c.chatType || (c.groupIds?.length ? 'group' : c.charId ? 'character' : 'main');
+  const groups = [
+    ['Main chat history', S.chats.filter(c => typeOf(c)==='main')],
+    ['Character history', S.chats.filter(c => typeOf(c)==='character')],
+    ['Group chat history', S.chats.filter(c => typeOf(c)==='group')]
+  ];
+  groups.forEach(([label,chats]) => {
+    if(!chats.length) return;
+    const head=document.createElement('div'); head.className='dlab'; head.textContent=label; l.appendChild(head);
+    chats.forEach(c => {
+      const d=document.createElement('div'); d.className='ditem'+(c.id===S.chatId?' on':'');
+      const prefix=typeOf(c)==='group'?'👭 ':typeOf(c)==='character'?'🎭 ':'💬 ';
+      d.innerHTML='<span>'+prefix+esc(c.title)+'</span><b>✕</b>';
+      d.onclick=e=>{
+        if(e.target.tagName==='B'){
+          S.chats=S.chats.filter(x=>x.id!==c.id); if(S.chatId===c.id) S.chatId=null;
+          save(); drawDrawer(); if(screen==='chat') drawChat(); return;
+        }
+        S.chatId=c.id; save(); drawDrawer(); go('chat'); closeDrawer();
+      };
+      l.appendChild(d);
+    });
   });
 }
 function drawChat(){
   const box = $('#s-chat'); box.innerHTML = '';
   const c = S.chats.find(x => x.id === S.chatId);
   const ch = charOf(c);
-  document.body.classList.toggle('haschar', !!ch);
+  document.body.classList.toggle('haschar', !!ch || !!c?.groupIds?.length);
   if(!c || !c.messages.length){
     box.innerHTML = '<div class="hero" style="padding-top:16vh"><h1>Ready</h1><p style="font-size:18px;color:#8b93a3">Kuch bhi bhejo</p></div>';
     return;
@@ -872,6 +882,7 @@ function msgNode(m, i, chat){
     else av.textContent = (S.ui.meName || 'U').slice(0,1).toUpperCase();
   } else if(ch && ch.avatar) av.innerHTML = '<img src="'+ch.avatar+'">';
   else if(ch) av.textContent = (ch.name||'?').slice(0,1).toUpperCase();
+  else if(chat.groupIds?.length) av.textContent = '👭';
   else av.textContent = 'A';
   const bd = document.createElement('div'); bd.className = 'bd';
   const bub = document.createElement('div'); bub.className = 'bub';
@@ -996,6 +1007,13 @@ RULES:
 - You have image generation available through the app. Only generate when the user explicitly commands image creation; image-related discussion or a bare "img" is not a command. Use character references for face/identity only, never copy their old pose. Follow the newly requested pose, expression, outfit, framing and scene.`
     );
   }
+  const groupChars=(chat?.groupIds||[]).map(id=>S.chars.find(c=>c.id===id)).filter(Boolean);
+  if(groupChars.length){
+    blocks.push(`=== GROUP ROOM: ${groupChars.map(c=>c.name).join(', ')} ===
+You coordinate a lively group chat with these adult fictional characters. Keep their voices distinct:
+${groupChars.map(c=>`- ${c.name} (${c.country||c.tag||'background'}): ${c.look||''}. Personality: ${c.persona||c.tag||'friendly, expressive'}.`).join('\\n')}
+Reply as a natural group conversation. Let relevant characters speak in separate short lines prefixed with their names, e.g. "Name: ...". Do not make everyone speak every turn. They may react to one another and the user. Never merge identities.`);
+  }
   return blocks.join('\n\n');
 }
 function history(chat, mode){
@@ -1023,6 +1041,7 @@ function history(chat, mode){
   });
   const ch = charOf(chat);
   if(ch) out.push({ role:'system', content:`[Stay ${ch.name}. First person. In character. Never break.]` });
+  if(chat.groupIds?.length) out.push({ role:'system', content:'[Group room: keep character voices distinct and prefix each speaking line with the character name.]' });
   return out;
 }
 function modelCandidates(key){
@@ -1398,8 +1417,9 @@ function drawChars(){
   S.chars.forEach(c => {
     const d = document.createElement('div'); d.className = 'citem';
     d.innerHTML = '<div class="ph2">'+(c.avatar?'<img src="'+c.avatar+'">':'🎭')+'</div>'
-      + '<div class="inf"><b>'+esc(c.name)+'</b><small>'+esc(c.tag||'')+'</small></div>'
-      + '<div class="acts"><button class="pri" data-act="chat">Chat</button><button data-act="edit">Edit</button><button data-act="del">✕</button></div>';
+      + '<div class="inf"><b>'+esc(c.name)+'</b><small>'+esc([c.country,c.tag].filter(Boolean).join(' · '))+'</small></div>'
+      + '<div class="acts"><button class="pri" data-act="chat">Chat</button><button data-act="fast">⚡ IMG</button><button data-act="edit">Edit</button></div>';
+    d.querySelector('[data-act="fast"]').onclick=()=>{openChar(c.id);setTimeout(()=>$('#cFastAva').click(),80);};
     d.querySelector('[data-act="chat"]').onclick = () => startChar(c);
     d.querySelector('[data-act="edit"]').onclick = () => openChar(c.id);
     d.querySelector('[data-act="del"]').onclick = () => { S.chars = S.chars.filter(x => x.id !== c.id); save(); drawChars(); toast('Deleted'); };
@@ -1407,15 +1427,26 @@ function drawChars(){
   });
 }
 function startChar(c){
-  const chat = { id:uid(), title:c.name, mode:'nsfw', charId:c.id, messages:[] };
-  S.chats.unshift(chat); S.chatId = chat.id;
-  if(c.greet) chat.messages.push({ role:'assistant', content:c.greet, ts:Date.now() });
-  S.mode = 'nsfw'; save(); drawDrawer(); go('chat'); drawChat();
+  let chat=S.chats.find(x=>(x.chatType||'character')==='character' && x.charId===c.id);
+  if(!chat){ chat={id:uid(),title:c.name,mode:'nsfw',chatType:'character',charId:c.id,messages:[]}; S.chats.unshift(chat); if(c.greet) chat.messages.push({role:'assistant',content:c.greet,ts:Date.now()}); }
+  S.chatId=chat.id; S.mode='nsfw'; save(); drawDrawer(); go('chat'); drawChat();
+}
+function createGroupChat(){
+  const available=S.chars.slice(0,12);
+  if(available.length<2) return toast('Group ke liye pehle kam se kam 2 characters add karo');
+  const choices=available.map((c,i)=>`${i+1}. ${c.name} — ${c.country||c.tag||''}`).join('\\n');
+  const answer=window.prompt('Group mein kaun si girls? Numbers comma se likho (2-4 characters).\\n\\n'+choices,'1,2,3');
+  if(answer===null) return;
+  const ids=[...new Set(answer.split(',').map(x=>available[Number(x.trim())-1]?.id).filter(Boolean))].slice(0,4);
+  if(ids.length<2) return toast('2 se 4 characters select karo');
+  const names=ids.map(id=>S.chars.find(c=>c.id===id)?.name).filter(Boolean);
+  const chat={id:uid(),title:names.join(' + '),mode:'nsfw',chatType:'group',groupIds:ids,messages:[]};
+  S.chats.unshift(chat); S.chatId=chat.id; S.mode='nsfw'; save(); drawDrawer(); go('chat'); drawChat();
 }
 function openChar(id){
   editingChar = id || null;
   const c = id ? S.chars.find(x => x.id === id) : null;
-  $('#cName').value = c?.name||''; $('#cTag').value = c?.tag||'';
+  $('#cName').value = c?.name||''; $('#cCountry').value = c?.country||''; $('#cTag').value = c?.tag||'';
   $('#cLook').value = c?.look||''; $('#cPers').value = c?.persona||''; $('#cGreet').value = c?.greet||'';
   drawCharRefs(); go('char');
 }
@@ -1435,12 +1466,29 @@ function drawCharRefs(){
   }
 }
 $('#newChar').onclick = () => {
-  const c = { id:uid(), name:'New character', tag:'', look:'', persona:'', greet:'', avatar:'', refs:[] };
+  const c = { id:uid(), name:'New character', country:'', tag:'', look:'', persona:'', greet:'', avatar:'', refs:[] };
   S.chars.unshift(c); save(); openChar(c.id);
 };
+const COUNTRY_GIRLS=[
+ ['India','Anaya','Hindi, Bengali and English; warm, witty and expressive','Long dark hair, warm brown eyes, modern Indian casual style'],
+ ['Bangladesh','Nusrat','Bangla and English; cheerful, thoughtful and playful','Dark wavy hair, bright eyes, contemporary Bengali style'],
+ ['Japan','Aiko','Japanese and English; calm, curious and funny','Straight black hair, natural makeup, Tokyo streetwear'],
+ ['South Korea','Yuna','Korean and English; confident, bubbly and stylish','Long glossy dark hair, polished K-fashion look'],
+ ['United States','Mia','English; outgoing, funny and adventurous','Chestnut hair, freckles, relaxed streetwear'],
+ ['France','Camille','French and English; artistic, clever and warm','Brown bob haircut, chic Parisian outfit'],
+ ['Brazil','Isabela','Portuguese and English; energetic and affectionate','Curly dark hair, colorful casual outfit'],
+ ['Nigeria','Amara','English; confident, kind and humorous','Natural coily hair, expressive eyes, vibrant modern fashion'],
+ ['Turkey','Aylin','Turkish and English; romantic, direct and witty','Dark flowing hair, elegant modern outfit'],
+ ['Italy','Giulia','Italian and English; expressive and creative','Long brunette hair, Milan street style'],
+ ['Australia','Chloe','English; outdoorsy, relaxed and cheeky','Sunlit blonde hair, natural coastal style'],
+ ['Mexico','Valentina','Spanish and English; lively, caring and confident','Long dark hair, colorful contemporary style']
+];
+$('#seedGirls').onclick=()=>{let added=0;COUNTRY_GIRLS.forEach(([country,name,persona,look])=>{if(S.chars.some(c=>c.country===country))return;S.chars.push({id:uid(),name,country,tag:'21+ · '+country,look,persona,greet:`Hi! I'm ${name}. Nice to meet you 😊`,avatar:'',refs:[]});added++;});save();drawChars();toast(added?added+' country characters added':'12 country characters already added');};
+$('#newGroup').onclick=createGroupChat;
 $('#cSave').onclick = () => {
   const c = editingChar ? S.chars.find(x => x.id === editingChar) : null; if(!c) return;
   c.name = $('#cName').value.trim() || 'Character';
+  c.country = $('#cCountry').value.trim();
   c.tag = $('#cTag').value.trim(); c.look = $('#cLook').value.trim();
   c.persona = $('#cPers').value.trim(); c.greet = $('#cGreet').value.trim();
   save(); toast('Saved'); go('chars'); drawChars();
@@ -1448,6 +1496,16 @@ $('#cSave').onclick = () => {
 $('#cDel').onclick = () => { if(!editingChar) return; S.chars = S.chars.filter(x => x.id !== editingChar); save(); go('chars'); drawChars(); toast('Deleted'); };
 $('#cAva').onclick = () => { const c = editingChar ? S.chars.find(x => x.id === editingChar) : null; if(c) pickImg(d => { c.avatar = d; save(); drawCharRefs(); }, 512); };
 $('#cAvaClear').onclick = () => { const c = editingChar ? S.chars.find(x => x.id === editingChar) : null; if(c){ c.avatar = ''; save(); drawCharRefs(); } };
+$('#cFastAva').onclick = async () => {
+  const c=editingChar?S.chars.find(x=>x.id===editingChar):null; if(!c) return;
+  if(!prov()?.apiKey) return toast('Settings mein Agnes API key add karo');
+  const refs=(c.refs||[]).slice(0,3);
+  const prompt=`Fast profile portrait of ${c.name}, an adult woman aged 21 or older, ${c.country||c.tag||'international'} background, ${c.look||c.persona||'distinctive natural appearance'}, friendly confident expression, shoulders-up centered avatar composition, softly blurred clean background, photorealistic, natural skin texture, no text, square profile photo. Preserve face identity from supplied reference image(s) if any.`;
+  const b=$('#cFastAva'); b.disabled=true; b.textContent='Generating…';
+  try{c.avatar=await genImage(prompt,{refs,size:'1024x1024'});save();drawCharRefs();drawChars();toast('Profile image ready');}
+  catch(e){toast(e.message.slice(0,90));}
+  finally{b.disabled=false;b.textContent='⚡ Fast profile IMG';}
+};
 $('#cRefAdd').onclick = () => {
   const c = editingChar ? S.chars.find(x => x.id === editingChar) : null; if(!c) return;
   if((c.refs||[]).length >= 4) return toast('Max 4 refs');
