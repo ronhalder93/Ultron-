@@ -1589,13 +1589,13 @@ window.onNativeSpeechError = message => {
 function startMic(){
   if(window.AndroidBridge && typeof AndroidBridge.startVoiceRecognition === 'function'){
     $('#mic').classList.add('rec');
-    AndroidBridge.startVoiceRecognition();
+    AndroidBridge.startVoiceRecognition(S.ui.voiceLang || 'hi-IN');
     return;
   }
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if(!SR) return toast('Voice support nahi');
   if(rec){ rec.stop(); rec = null; $('#mic').classList.remove('rec'); return; }
-  rec = new SR(); rec.lang = 'hi-IN'; rec.interimResults = true; rec.continuous = false;
+  rec = new SR(); rec.lang = S.ui.voiceLang || 'hi-IN'; rec.interimResults = true; rec.continuous = false;
   rec.onresult = e => { input.value = [...e.results].map(r => r[0].transcript).join(' '); input.dispatchEvent(new Event('input')); };
   rec.onend = () => { rec = null; $('#mic').classList.remove('rec'); };
   rec.start(); $('#mic').classList.add('rec'); toast('Bol raha hai…');
